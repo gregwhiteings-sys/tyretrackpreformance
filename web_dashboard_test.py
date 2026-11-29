@@ -61,3 +61,19 @@ assert 'never-shared' not in json.dumps(payload)
 cache['public_health']['at']=(now-timedelta(minutes=1)).isoformat()
 assert build_snapshot(live,cache,now)['health'] is None
 print('PASS public health/activity field whitelists and stale health exclusion')
+
+# Class-based period weights and monthly week cards; no estimates invented for old caches.
+import copy
+weighted=copy.deepcopy(cache)
+weighted['hourly'][0][0]['estimated_kg']=24
+weighted['weekdays'][0]['estimated_kg']=77
+weighted['month_weeks']=[dict(start=now.replace(day=1,hour=0),end=now.replace(day=8,hour=0),
+    count=100,current=False,future=False,estimated_kg=1104,private_email='never-share')]
+new=build_snapshot(live,weighted,now)
+assert new['reporting_revision']==2 and new['hours'][0]['estimated_kg']==24
+assert new['days'][0]['estimated_kg']==77 and new['weeks'][0]['estimated_kg']==1104
+assert new['weeks'][0]['count']==100 and 'never-share' not in json.dumps(new)
+assert 'estimated_kg' not in build_snapshot(live,cache,now)['hours'][0]
+assert build_snapshot(live,cache,now)['weeks']==[]
+assert build_snapshot(live,weighted,now,test_mode=True) is None
+print('PASS period class weights, monthly weeks, legacy-cache fallback and private-field exclusion')

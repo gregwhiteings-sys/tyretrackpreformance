@@ -51,13 +51,28 @@ def build_snapshot(live,cache,now,camera_connected=False,target=0,test_mode=Fals
     for slot in cache.get('activity',[])[:13]:
         if slot.get('start','')[:10]==now.date().isoformat():
             activity.append({k:slot[k] for k in ('start','end','count','state')})
-    return dict(schema=1,health=health,activity=activity,captured_at=now.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'),
+    def weight_fields(record):
+        # A missing estimate is unknown, never reconstructed from a mixed count.
+        kg=record.get('estimated_kg')
+        return dict(estimated_kg=kg) if isinstance(kg,(int,float)) and kg>=0 else {}
+    hours=[dict(label=item['start'].strftime('%H:%M'),count=item['count'],
+                current=item['start']<=now<item['end'],future=item['start']>now,
+                **weight_fields(item)) for item in slots]
+    days=[dict(label=item['date'].strftime('%a %d %b'),count=item['count'],
+               current=item['current'],future=item['date']>now.date(),
+               **weight_fields(item)) for item in cache['weekdays']]
+    weeks=[dict(label='Week '+str(index+1)+' · '+item['start'].strftime('%d %b')+'–'+
+                (item['end']-timedelta(days=1)).strftime('%d %b'),
+                start=item['start'].date().isoformat(),end=item['end'].date().isoformat(),
+                count=item['count'],current=item['current'],future=item.get('future',False),
+                **weight_fields(item)) for index,item in enumerate(cache.get('month_weeks',[]))]
+    return dict(schema=1,reporting_revision=2,health=health,activity=activity,captured_at=now.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'),
         today=live['daily'],this_hour=live['current_hour'],best_hour=best['count'] if best else 0,best_day=cache['best'][1],all_time=live['all_time'],
         passenger=v['counts']['passenger'],suv=v['counts']['4x4'],truck=v['counts']['truck'],unclassified=0,estimated_kg=v['total_kg'],epu=v['total_epu'],
         flow=metrics['flow_per_minute'],average_hour=average_hour,
         production_status=metrics['no_count_status'],camera_connected=bool(camera_connected),projections=projections,
-        hours=[dict(label=s['start'].strftime('%H:%M'),count=s['count'],current=s['start']<=now<s['end']) for s in slots],
-        days=[dict(label=s['date'].strftime('%a %d %b'),count=s['count'],current=s['current']) for s in cache['weekdays']])
+        hours=hours,days=days,weeks=weeks)
+
 
 class Publisher:
     def __init__(self,path,opener=None,clock=time.monotonic):
