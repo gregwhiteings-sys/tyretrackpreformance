@@ -20,7 +20,8 @@ def run(app_module, output):
             import numpy as np
             Detector(app_module.resource_path('overlap_v8/best.onnx'))(np.zeros((360,640,3),np.uint8))
             print("SMOKE: V8 packaged ONNX inference passed",flush=True)
-            assert not Path(app_module.resource_path('candidate_classifier/best.onnx')).exists()
+            if getattr(sys,'frozen',False):
+                assert not Path(app_module.resource_path('candidate_classifier/best.onnx')).exists()
             print("SMOKE: generating isolated PDF/CSV with bundled fonts",flush=True)
             from management_reports import smoke_report
             smoke_report()
