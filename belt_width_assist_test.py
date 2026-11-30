@@ -52,13 +52,7 @@ class TestBelt(unittest.TestCase):
         worker=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='CounterWorker')
         run=next(n for n in worker.body if isinstance(n,ast.FunctionDef) and n.name=='run')
         calls=[n for n in ast.walk(run) if isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute) and n.func.attr=='resolve']
-        self.assertEqual(len(calls),2)
-        # Execute the actual event-time resolver assignment extracted from the worker.
-        event=next(n for n in ast.walk(run) if isinstance(n,ast.If) and ast.unparse(n.test).startswith('event and'))
-        assign=next(n for n in event.body if isinstance(n,ast.Assign) and isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Attribute) and n.value.func.attr=='resolve')
-        a,_=self.track();ns={'self':type('Worker',(),{'belt_assist':a,'processing_frame':6})(), 'track_id':1,'tyre_type':'4x4','class_conf':.65}
-        exec(compile(ast.Module(body=[assign],type_ignores=[]),'<actual worker event>','exec'),ns)
-        self.assertEqual(ns['tyre_type'],'passenger');self.assertTrue(ns['size_changed'])
+        self.assertEqual(len(calls),0, 'Live production must keep original OAK classifications')
         main=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='Main')
         config=next(n for n in main.body if isinstance(n,ast.FunctionDef) and n.name=='belt_size_settings')
         code=compile(ast.Module(body=[config],type_ignores=[]),'<actual UI settings>','exec');ns={'BeltSettings':BeltSettings};exec(code,ns)
@@ -68,5 +62,6 @@ class TestBelt(unittest.TestCase):
             def isChecked(self):return self.v
         ui=type('UI',(),{'belt_enabled':Control(True),'belt_observe':Control(False),'belt_width':Control(1200),'belt_edges':[(k,Control(v)) for k,v in [('left_top',440),('right_top',610),('left_bottom',215),('right_bottom',775)]]})()
         self.assertEqual(ns['belt_size_settings'](ui).width_mm,1200)
+        self.assertFalse(ns['belt_size_settings'](ui).enabled)
 
 if __name__=='__main__':unittest.main()

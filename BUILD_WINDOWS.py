@@ -62,8 +62,7 @@ def main():
              '--add-data',str(ROOT/'rvc2_models')+';rvc2_models',
              '--add-data',str(ROOT/'test_data')+';test_data',
              '--add-data',str(ROOT/'foreign_model')+';foreign_model',
-             '--add-data',str(ROOT/'overlap_v8')+';overlap_v8','--add-data',str(ROOT/'overlap_model')+';overlap_model',
-             '--add-data',str(ROOT/'candidate_classifier')+';candidate_classifier']
+             '--add-data',str(ROOT/'overlap_v8')+';overlap_v8','--add-data',str(ROOT/'overlap_model')+';overlap_model']
     if (ROOT/'tyrecycle_logo.png').exists():command+=['--add-data',str(ROOT/'tyrecycle_logo.png')+';.']
     command += [ROOT/'TyreTrack_Production_Monitor.py'];run(command)
     internal=BUNDLE/'_internal'
@@ -81,7 +80,7 @@ def main():
     foreign=list(BUNDLE.rglob('foreign_object.pt'))
     assert len(foreign)==1 and digest(foreign[0])==digest(ROOT/'foreign_model/foreign_object.pt')
     candidate=list(BUNDLE.rglob('candidate_classifier/best.onnx'))
-    assert len(candidate)==1 and digest(candidate[0])=='a8e9faa4b42141343152c057b99e779b915eebb481f502753b1f5a335a454274','Candidate model missing or changed'
+    assert not candidate,'Retired candidate model must not ship'
     assert not list(BUNDLE.rglob('email_config.ini')), 'Private configuration in bundle'
     result=LOGS/'packaged-smoke.json'
     # Test from an unrelated working directory to catch resource-path assumptions.

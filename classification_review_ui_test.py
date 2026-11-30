@@ -12,9 +12,8 @@ from classification_review_ui import open_review
 app=QApplication.instance() or QApplication([]);m.Main.tick=lambda self:None;m.Main._confirm_admin_pin=lambda *a:True
 with DatabaseTemporaryDirectory() as tmp:
  p=Path(tmp);m.DATA=p/'data';m.DATA.mkdir();m.DB=m.DATA/'counts.db';m.REPORTS=p/'reports';m.REPORTS.mkdir();m.init_db()
- w=m.Main();w.clock.stop();assert w.belt_mode.currentData()=='compare'
- w.belt_mode.setCurrentIndex(w.belt_mode.findData('assist'));assert not w.belt_observe.isChecked()
- w.belt_mode.setCurrentIndex(w.belt_mode.findData('compare'));assert w.belt_observe.isChecked()
+ w=m.Main();w.clock.stop();assert w.belt_mode.currentData()=='off'
+ assert not w.belt_mode.isEnabled() and not w.belt_size_settings().enabled
  def close_advanced():
   for d in app.topLevelWidgets():
    if isinstance(d,QDialog) and d.windowTitle()=='Advanced belt-edge setup':d.accept()

@@ -61,20 +61,12 @@ with DatabaseTemporaryDirectory() as tmp:
  day=m.brisbane_now().date().isoformat();store=Store(m.DATA/'candidate_trial')
  store.save(dict(payload,timestamp=day+'T09:00:00+10:00'),dict(candidate_class='4x4',raw_class='4x4',confidence=.95,reason=''))
  w=m.Main();w.clock.stop();w.show()
- assert not w.candidate_panel.isVisible() and not w.counters_panel.isAncestorOf(w.candidate_panel)
- assert w.candidate_observe_checkbox.isChecked() and w.belt_mode.currentData()=='compare'
+ assert not hasattr(w,'candidate_panel') and not hasattr(w,'candidate_observe_checkbox')
+ assert w.belt_mode.currentData()=='off' and not w.belt_mode.isEnabled()
+ assert not w.belt_size_settings().enabled
  assert w.overlap_auto_checkbox.isChecked()
- w.refresh_comparison_dashboard();deadline=time.monotonic()+5
- while w.candidate_panel.candidate['4x4'].text()!='1' and time.monotonic()<deadline:app.processEvents();time.sleep(.01)
- assert w.candidate_panel.recorded['passenger'].text()=='1' and w.candidate_panel.candidate['4x4'].text()=='1'
- next(b for b in w.findChildren(QPushButton) if b.text()=='Admin Settings').click();w.controls_tabs.setCurrentWidget(w.review_admin_page)
- for _ in range(5):app.processEvents()
- w.review_admin_page.ensureWidgetVisible(w.candidate_panel.button,0,0)
- for _ in range(5):app.processEvents()
- assert w.candidate_panel.isVisible() and not w.candidate_panel.button.visibleRegion().isEmpty()
- transport=w.test_transport.text();w.on_review_status('CANDIDATE OBSERVE-ONLY: fixture');assert w.test_transport.text()==transport
- w.candidate_observe_checkbox.setChecked(False);assert m.get_state('candidate_observe_enabled')=='0'
- assert w.overlap_auto_checkbox.isChecked() and w.belt_mode.currentData()=='compare'
+ assert any(b.text()=='Open previous classifier trial reviews' for b in w.findChildren(QPushButton))
+ assert len(store.rows(day))==1, 'Existing review history must remain'
  assert m.production_snapshot()['all_time']==0
  w.close();app.processEvents()
 print('PASS candidate panel geometry, real actual-class review, admin-only async comparisons, persisted off, retained belt/overlap settings, unchanged production totals and clean shutdown')
