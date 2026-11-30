@@ -90,6 +90,10 @@ def set_projection_card(label, title, value, paused=False):
     # Leave extra clearance for borders, style padding and rounding at high DPI.
     width=max(1,rect.width()-2*label.margin()-4)
     height=max(1,rect.height()-2*label.margin()-4)
+    fit_key=(title,value,paused,width,height,label.font().toString(),label.styleSheet(),
+             label.logicalDpiX(),label.logicalDpiY(),label.devicePixelRatioF(),label.height()>=100)
+    if fit_key==getattr(label,'_projection_fit_key',None):return
     text=fit_projection_html(title,value,width,height,label.font(),label,paused,
                              preferred_px=20 if label.height()>=100 else 16)
     if label.text()!=text:label.setText(text)
+    label._projection_fit_key=fit_key
