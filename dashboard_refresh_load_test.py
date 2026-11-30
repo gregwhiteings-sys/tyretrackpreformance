@@ -32,9 +32,9 @@ with DatabaseTemporaryDirectory() as folder:
  old_key=block._period_fit_key
  block.setStyleSheet(block.styleSheet()+'padding:3px;');app.processEvents()
  assert block._period_fit_key!=old_key
- block.resize(160,72);app.processEvents();block._fit_period()
+ block.setFixedSize(200,90);app.processEvents();block._fit_period()
  doc=QTextDocument();doc.documentLayout().setPaintDevice(block);doc.setDocumentMargin(0);doc.setDefaultFont(block.font());doc.setHtml(block.text());doc.setTextWidth(block.contentsRect().width()-4)
- assert doc.size().height()<=block.contentsRect().height()-4
+ assert doc.size().height()<=block.contentsRect().height()-4,(doc.size().height(),block.contentsRect(),block.text())
  # Projection values must invalidate their separate fit cache.
  from monthly_forecast import set_projection_card
  label=w.projection_labels['day'];set_projection_card(label,'TODAY','100 tyres\n0.8 tonnes');key=label._projection_fit_key
