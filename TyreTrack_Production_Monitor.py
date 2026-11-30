@@ -3365,6 +3365,7 @@ class Main(QMainWindow):
         from review_cards import ReviewCards
         self.review_cards=ReviewCards(self.open_overlap_reviews,
             get_state('overlap_auto_enabled','1')=='1',self)
+        self.review_cards.cards[1].hide()  # Retired belt-size trial; keep overlap only.
         reviews_tab.addWidget(self.review_cards)
         # Historical trial records stay available; no live candidate model or per-tyre crops.
         history_button=QPushButton('Open previous classifier trial reviews')
@@ -3737,11 +3738,7 @@ class Main(QMainWindow):
             except (ValueError,TypeError): control.setValue(round(default*10))
             control.hide()
             self.belt_edges.append((key,control))
-        note=QLabel("Compare only records both proposals; only original results affect production totals. Daily files are in data/classification_review/daily. Confirmed belt width: 1180 mm. Diameter/class suggestions remain experimental; camera edges need checking. Middle-view, isolated flat-looking tyres only; five stable frames. "
-            "Below 680 mm supports passenger; 680–730 mm keeps visual result; 730–900 mm supports SUV/4x4. "
-            "Only visual vote scores below 80% can change. Larger/unclear tyres keep visual result. "
-            "Show Tyre Labels to see estimates. Settings apply live and clear size history. "
-            "Edges are camera-specific; recheck after camera movement. Box shape cannot prove a tyre is flat.")
+        note=QLabel("Live belt-size trials are disabled to reduce PC load. Original OAK classification is used. The confirmed 1180 mm belt calibration is retained for offline tests and future review.")
         note.setWordWrap(True);line_layout.addWidget(note)
         for control in [self.belt_enabled,self.belt_observe]:
             control.toggled.connect(self.update_belt_size_settings)
