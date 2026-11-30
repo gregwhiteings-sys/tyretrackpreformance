@@ -127,8 +127,8 @@ transport=w.test_transport.text()
 w.on_review_status('OVERLAP +1 saved: fixture')
 assert w.test_transport.text()==transport
 assert w.review_status_label.text()=='OVERLAP +1 saved: fixture'
-assert w.review_cards.cards[0].height()==w.review_cards.cards[1].height()==168
-assert abs(w.review_cards.cards[0].width()-w.review_cards.cards[1].width())<=1
+assert w.review_cards.cards[0].height()==168
+assert w.review_cards.cards[1].isHidden(), "Retired size classifier readings must stay hidden"
 assert w.overlap_auto_checkbox.isChecked()
 for area,value in scroll_positions.items():area.verticalScrollBar().setValue(value)
 for _ in range(3):app.processEvents()
