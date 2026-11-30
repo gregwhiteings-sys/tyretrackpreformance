@@ -193,7 +193,7 @@ MAX_BOX_AREA_RATIO = 0.32
 MAX_BOX_ASPECT_RATIO = 3.60
 
 RECORD_OAK_VIDEO = False
-AUTO_TRAINING_RECORDING = True
+AUTO_TRAINING_RECORDING = False
 _EMAIL_LOCK = threading.Lock()
 _LAST_REPLY_CHECK = 0.0
 _OAK_IDLE_LOCK = threading.Lock()
@@ -1678,7 +1678,8 @@ class CounterWorker(QThread):
         self.show_tyre_labels = False
         self.audit = ReviewStore(DATA / 'classification_review', lambda text:self.review_status.emit(text))
         self.pending_comparisons = {}
-        self.candidate_observe_enabled=get_state('candidate_observe_enabled','1')=='1'
+        self.candidate_observe_enabled=False
+        self.live_comparison_enabled=False  # Production trials retired; overlap remains active.
         self.candidate_trial=None
         self.audit_session = uuid.uuid4().hex
         from overlap_review import OverlapReview
@@ -1761,7 +1762,7 @@ class CounterWorker(QThread):
 
     def record_candidate_trial(self,payload,image):
         # Optional trial failures must never interrupt the original count worker.
-        if not (self.candidate_observe_enabled and payload.get('candidate_observe_requested')
+        if not (self.live_comparison_enabled and self.candidate_observe_enabled and payload.get('candidate_observe_requested')
                 and self.source_kind=='oak' and not self.manual_test and payload.get('scope')=='production'):return
         try:
             if self.candidate_trial is None:
@@ -2006,7 +2007,7 @@ class CounterWorker(QThread):
                 self.processing_frame += 1
                 height, width = frame.shape[:2]
                 audit_frame = frame.copy()
-                if self.source_kind=='oak' and not self.manual_test and enabled and time.monotonic()>=getattr(self,'_next_training_sample',0):
+                if self.source_kind=='oak' and not self.manual_test and enabled and AUTO_TRAINING_RECORDING and time.monotonic()>=getattr(self,'_next_training_sample',0):
                     training_evidence(dict(kind='scheduled_baseline',timestamp=brisbane_now().isoformat(),
                         scope='production',frame_sequence=frame_sequence,
                         recording_reference=getattr(source,'recording_path',None),
@@ -2123,9 +2124,9 @@ class CounterWorker(QThread):
                                 float(confidence)
                             )
 
-                        self.belt_assist.observe(track_id, box, list(zip(ids, boxes)),
-                            width, height, self.processing_frame,
-                            confidence >= self.confidence)
+                        if self.live_comparison_enabled:
+                            self.belt_assist.observe(track_id, box, list(zip(ids, boxes)),
+                                width, height, self.processing_frame, confidence >= self.confidence)
 
                         x1, y1, x2, y2 = (
                             int(value) for value in box
@@ -2150,15 +2151,8 @@ class CounterWorker(QThread):
                             self.class_votes.get(track_id, {})
                         )
 
-                        tyre_type, class_score, size_changed = self.belt_assist.resolve(
-                            track_id, self.processing_frame, tyre_type, class_score)
-                        size_evidence = self.belt_assist.evidence(track_id, self.processing_frame)
-                        if size_evidence and track_id in self.pending_comparisons:
-                            x1c,y1c,x2c,y2c=map(int,box)
-                            measured_crop=audit_frame[max(0,y1c):min(height,y2c),max(0,x1c):min(width,x2c)].copy()
-                            self.save_pending_comparison(track_id,measured_crop if measured_crop.size else None,
-                                self.candidate_crop_context(box,boxes,width,height,detection_index,frame_sequence))
-
+                        size_changed = False
+                        size_evidence = None
                         if tyre_type == "passenger":
                             display_type = "PASSENGER"
                             display_colour = (60, 220, 80)
@@ -2202,28 +2196,10 @@ class CounterWorker(QThread):
                                 confidence >= self.confidence, (x2-x1,y2-y1))
                             if event and self.running and oak_in_operating_hours() and not self.operator_paused:
                                 tyre_type, class_conf = tyre_class_vote(self.class_votes.get(track_id, {}))
-                                tyre_type, class_conf, size_changed = self.belt_assist.resolve(
-                                    track_id, self.processing_frame, tyre_type, class_conf)
-                                if size_changed:
-                                    log(f"Belt trial assisted ID {track_id}: {tyre_type}; reference belt {self.belt_assist.settings.width_mm:.0f} mm")
                                 log_count(source_name, track_id, confidence, tyre_type, class_conf)
-                                visual_type, visual_score = tyre_class_vote(self.class_votes.get(track_id, {}))
-                                mode = 'off' if not self.belt_assist.settings.enabled else 'compare' if self.belt_assist.settings.observe_only else 'assist'
-                                audit_payload = comparison(self.belt_assist, track_id, self.processing_frame,
-                                    visual_type, visual_score, tyre_type, mode, asdict(self.belt_assist.settings))
-                                audit_payload.update(timestamp=brisbane_now().isoformat(),
-                                    scope='test' if self.manual_test else 'production', source=source_name,
-                                    session_id=self.audit_session,track_id=int(track_id),
-                                    frame_sequence=frame_sequence,
-                                    recording_reference=getattr(source,'recording_path',None))
-                                crop = audit_frame[max(0,y1):min(height,y2),max(0,x1):min(width,x2)].copy()
-                                audit_payload['candidate_observe_requested']=self.candidate_observe_enabled
-                                audit_payload['candidate_context']=self.candidate_crop_context(box,boxes,width,height,detection_index,frame_sequence)
-                                self.pending_comparisons[track_id] = (audit_payload,crop if crop.size else None)
-                                if self.belt_assist.evidence(track_id,self.processing_frame):
-                                    self.save_pending_comparison(track_id)
-                                self.overlap_review.counted(track_id,audit_payload['timestamp'],tyre_type)
-                                self.overlap_events.counted(track_id,audit_payload['timestamp'],self.processing_frame)
+                                count_timestamp=brisbane_now().isoformat()
+                                self.overlap_review.counted(track_id,count_timestamp,tyre_type)
+                                self.overlap_events.counted(track_id,count_timestamp,self.processing_frame)
                                 self.session_type_counts[tyre_type] += 1
                                 self.counted_ids.add(track_id)
                                 self.session_count += 1
@@ -2950,7 +2926,7 @@ class Main(QMainWindow):
         counters_layout.addWidget(self.system_health_label)
         self._review_dashboard_busy=False
         self.review_dashboard_ready.connect(self.show_comparison_dashboard)
-        self.review_dashboard_timer=QTimer(self);self.review_dashboard_timer.setInterval(30000)
+        self.review_dashboard_timer=QTimer(self);self.review_dashboard_timer.setInterval(60000)
         self.review_dashboard_timer.timeout.connect(self.refresh_comparison_dashboard)
         self.review_dashboard_timer.start()
         QTimer.singleShot(1500,self.refresh_comparison_dashboard)
@@ -3390,23 +3366,14 @@ class Main(QMainWindow):
         self.review_cards=ReviewCards(self.open_overlap_reviews,
             get_state('overlap_auto_enabled','1')=='1',self)
         reviews_tab.addWidget(self.review_cards)
-        self.candidate_observe_checkbox=QCheckBox('New crop classifier: observe only')
-        self.candidate_observe_checkbox.setChecked(get_state('candidate_observe_enabled','1')=='1')
-        self.candidate_observe_checkbox.setToolTip('One background CPU comparison per counted tyre. 80% candidate threshold; passenger/SUV only. Never used for production totals or alarms.')
-        reviews_tab.addWidget(self.candidate_observe_checkbox)
-        from candidate_trial_ui import CandidatePanel
-        self.candidate_panel=CandidatePanel(self.open_candidate_reviews,self)
-        self.candidate_panel.set_enabled(self.candidate_observe_checkbox.isChecked())
-        reviews_tab.addWidget(self.candidate_panel)
-        def toggle_candidate(value):
-            set_state('candidate_observe_enabled','1' if value else '0')
-            if self.worker is not None:self.worker.candidate_observe_enabled=bool(value)
-            self.candidate_panel.set_enabled(value)
-        self.candidate_observe_checkbox.toggled.connect(toggle_candidate)
+        # Historical trial records stay available; no live candidate model or per-tyre crops.
+        history_button=QPushButton('Open previous classifier trial reviews')
+        history_button.clicked.connect(self.open_candidate_reviews)
+        reviews_tab.addWidget(history_button)
         comparison_button=QPushButton('Open daily comparison and alert reviews')
         comparison_button.clicked.connect(self.open_classification_reviews)
         reviews_tab.addWidget(comparison_button)
-        self.review_status_label=QLabel('Overlap and observe-only details are available here.')
+        self.review_status_label=QLabel('Overlap is active. Live classifier trials and per-tyre snapshots are disabled.')
         self.review_status_label.setWordWrap(True)
         reviews_tab.addWidget(self.review_status_label)
         reviews_tab.addStretch()
@@ -3518,8 +3485,10 @@ class Main(QMainWindow):
             self.review_cards.set_enabled(value)
         self.overlap_auto_checkbox.toggled.connect(toggle_overlap)
         reviews_tab.insertWidget(0,self.overlap_auto_checkbox)
-        self.auto_training_checkbox=QCheckBox('Auto-save production training footage')
-        self.auto_training_checkbox.setChecked(get_state('auto_training_recording','1')=='1')
+        self.auto_training_checkbox=QCheckBox('Optional training recording (extra disk use)')
+        if get_state('lean_capture_upgrade','0')!='1':
+            set_state('auto_training_recording','0');set_state('lean_capture_upgrade','1')
+        self.auto_training_checkbox.setChecked(get_state('auto_training_recording','0')=='1')
         set_auto_training_recording(self.auto_training_checkbox.isChecked())
         self.auto_training_checkbox.setToolTip('Automatic clean 15-minute OAK segments during production, overlap/count event index and clean samples. No extra inference or PC encoding. Stops at 25 GB training folder or below 10 GB free; never deletes footage. Saved in data/oak_training. Manual/test runs excluded.')
         self.auto_training_checkbox.toggled.connect(set_auto_training_recording)
@@ -3730,10 +3699,10 @@ class Main(QMainWindow):
         line_layout.addWidget(self.conf)
         line_layout.addWidget(QLabel("Belt size assist · experimental"))
         self.belt_enabled = QCheckBox("Use belt-width size support (check camera calibration)")
-        self.belt_enabled.setChecked(get_state("belt_size_enabled", "1") == "1")
+        self.belt_enabled.setChecked(False)
         if get_state('classification_review_setup','0') != '1':
-            self.belt_enabled.setChecked(True)
-            set_state('belt_size_enabled','1');set_state('belt_size_observe','1')
+            self.belt_enabled.setChecked(False)
+            set_state('belt_size_enabled','0');set_state('belt_size_observe','1')
             set_state('classification_review_setup','1')
         self.belt_enabled.hide()
         self.belt_observe = QCheckBox("Observe only: display estimates, keep visual classification")
@@ -3743,6 +3712,8 @@ class Main(QMainWindow):
         self.belt_mode.addItem('Compare only (recommended)', 'compare')
         self.belt_mode.addItem('Use size assistance for weak votes', 'assist')
         self.belt_mode.addItem('Off — original classifier only', 'off')
+        self.belt_mode.setEnabled(False)
+        self.belt_mode.setToolTip('Live size classification retired to reduce background load; original OAK classification is used.')
         initial_mode='off' if not self.belt_enabled.isChecked() else 'compare' if self.belt_observe.isChecked() else 'assist'
         self.belt_mode.setCurrentIndex(self.belt_mode.findData(initial_mode));line_layout.addWidget(self.belt_mode)
         self.belt_mode.currentIndexChanged.connect(self.change_belt_review_mode)
@@ -3954,7 +3925,7 @@ class Main(QMainWindow):
         self.web_enabled.toggled.connect(self.toggle_web_sharing)
         from web_dashboard import ImagePublisher
         self._web_image_publisher=ImagePublisher(self._web_publisher)
-        self.web_image_enabled=QCheckBox("Share operator dashboard snapshot publicly (every 30 seconds)")
+        self.web_image_enabled=QCheckBox("Share operator dashboard snapshot publicly (every 5 minutes)")
         self.web_image_enabled.setToolTip("Includes the conveyor preview and production figures. Admin panels are excluded. Anyone with the dashboard link can see it.")
         self.web_image_enabled.setChecked(bool(self._web_publisher.config and self._web_publisher.config.get('snapshot_enabled')))
         self.web_image_enabled.toggled.connect(self.toggle_web_snapshot)
@@ -4675,14 +4646,13 @@ class Main(QMainWindow):
     def refresh_comparison_dashboard(self):
         path=DATA/'classification_review'/'reviews.sqlite3'
         if self.closing or self._review_dashboard_busy:return
-        if not path.exists() and not (DATA/'machine_hours'/'hours.sqlite3').exists() and not (DATA/'candidate_trial'/'trial.sqlite3').exists():return
+        if not path.exists() and not (DATA/'machine_hours'/'hours.sqlite3').exists() :return
         self._review_dashboard_busy=True;day=brisbane_now().date().isoformat()
         store=self.get_review_store() if path.exists() else None  # Resolve on GUI thread before shutdown.
-        candidate=getattr(self.worker,'candidate_trial',None) if self.worker is not None else None
         def read():
             try:
                 from classification_review import summary
-                result=summary(store.rows(day,scope='production',limit=1000000) if store is not None else [])
+                result=summary(store.rows(day,kind='overlap',scope='production',limit=1000000) if store is not None else [])
                 from overlap_auto import corrections
                 result['automatic_overlap_added']=sum(not r['reversed'] for r in corrections(DB,day))
             except Exception as exc:result={'error':str(exc)}
@@ -4690,11 +4660,6 @@ class Main(QMainWindow):
                 from machine_hours import latest
                 result['machine_hours']=latest(DATA/'machine_hours',DB,OAK_NAME)
             except Exception as exc:result['machine_hours']={'status':'Shredder readings unavailable','error':str(exc)}
-            try:
-                from candidate_trial import Store
-                result['candidate_trial']=Store(DATA/'candidate_trial').summary(day)
-                result['candidate_trial_stats']=candidate.snapshot() if candidate is not None else {}
-            except Exception as exc:result['candidate_trial']={'error':str(exc)}
             if not self.closing:self.review_dashboard_ready.emit(result)
         self._review_dashboard_thread=threading.Thread(target=read,name='review-dashboard-read',daemon=True)
         self._review_dashboard_thread.start()
@@ -4703,7 +4668,6 @@ class Main(QMainWindow):
         if self.closing:return
         self._review_dashboard_busy=False
         self.review_cards.show_result(result)
-        if 'candidate_trial' in result:self.candidate_panel.show_result(result['candidate_trial'],result.get('candidate_trial_stats'))
         if 'machine_hours' in result:self.machine_hours_panel.show_result(result['machine_hours'])
 
     def open_replay_classification_reviews(self):
@@ -4763,7 +4727,7 @@ class Main(QMainWindow):
         for _,control in self.belt_edges:control.setParent(self);control.hide()
 
     def belt_size_settings(self):
-        return BeltSettings(enabled=self.belt_enabled.isChecked(),
+        return BeltSettings(enabled=False,
             observe_only=self.belt_observe.isChecked(),width_mm=self.belt_width.value(),
             **{key:control.value()/1000 for key,control in self.belt_edges})
 
@@ -6145,7 +6109,7 @@ class Main(QMainWindow):
         alert = "NO COUNT" in self.production_status_lbl.text()
         self.production_status_lbl.setStyleSheet(
             "color:#FF5C68;font-size:11px;font-weight:700;" if alert else "color:#88b5cd;font-size:11px;font-weight:700;")
-        if getattr(self, "_last_dashboard_snapshot", 0) + 30 < time.monotonic():
+        if getattr(self, "_last_dashboard_snapshot", 0) + 300 < time.monotonic():
             self._last_dashboard_snapshot = time.monotonic()
             if not hasattr(self,"_snapshot_writer"):
                 from preview_output import SnapshotWriter

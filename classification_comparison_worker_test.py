@@ -47,19 +47,13 @@ with DatabaseTemporaryDirectory() as tmp:
  worker.belt_assist=BeltWidthAssist(BeltSettings(observe_only=True));worker.status.connect(statuses.append);worker.run()
  assert not any(s.startswith('ERROR') for s in statuses),statuses
  assert len(counts)==1 and worker.session_count==1,(counts,statuses)
- rows=worker.audit.rows();assert len(rows)==1,rows
- p=rows[0]['payload'];assert p['original_class']=='passenger' and p['final_class']=='passenger',p
- assert p['diameter_mm'] and abs(p['diameter_mm']-(.76*1180))<5,p
- assert p['size_candidate']=='4x4' and p['assisted_class']=='4x4' and p['disagreement'],p
- assert p['measurement_frame']>p['frame_sequence'],p
- candidate=worker.candidate_trial.store.rows(m.brisbane_now().date().isoformat())
- assert len(candidate)==1 and candidate[0]['production_class']=='passenger' and candidate[0]['candidate_class']=='4x4',candidate
- assert not worker.candidate_trial.thread.is_alive()
- assert hashlib.sha256(m.DB.read_bytes()).hexdigest()==original_db,'Candidate modified production DB'
- for scope,kind,manual,enabled in [('test','oak',False,True),('production','file',False,True),('production','oak',True,True),('production','oak',False,False)]:
-  gated=m.CounterWorker(kind,'','Bottom to Top',.35,.5);gated.manual_test=manual;gated.candidate_observe_enabled=enabled
-  event=dict(p,scope=scope,candidate_observe_requested=True)
-  gated.record_candidate_trial(event,np.ones((80,120,3),np.uint8)*200)
-  assert gated.candidate_trial is None,(scope,kind,manual,enabled)
- print('PASS actual count-worker candidate hook: production passenger retained, one SUV trial record, test/manual/offline/off exclusion, no production DB writes and clean trial shutdown')
- print('PASS real OAK worker simulated inference: one production count, later stable measurement attached once, original preserved, SUV proposal recorded in Compare only')
+ assert worker.audit.rows()==[], 'Live tyre crops must not be saved'
+ assert worker.candidate_trial is None, 'Retired classifier must not start'
+ assert not worker.live_comparison_enabled
+ assert not list(m.DATA.rglob('*.jpg')), 'Per-tyre snapshots must not be saved'
+ assert hashlib.sha256(m.DB.read_bytes()).hexdigest()==original_db
+ # Even a stale setting or direct old hook cannot restart candidate inference.
+ worker.candidate_observe_enabled=True
+ worker.record_candidate_trial(dict(scope='production',candidate_observe_requested=True),np.ones((80,120,3),np.uint8))
+ assert worker.candidate_trial is None
+ print('PASS real OAK count worker: original count retained, persisted trial ON ignored, no candidate inference or per-tyre snapshots')
