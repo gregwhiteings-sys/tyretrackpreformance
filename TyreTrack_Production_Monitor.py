@@ -2345,6 +2345,9 @@ class PeriodWeightLabel(QLabel):
         super().__init__(*args,**kwargs);self._period_template=self.text();self._period_fitting=False
     def setText(self,text):
         self._period_template=text;self._fit_period()
+    def setStyleSheet(self,style):
+        # Qt repolishes even an identical stylesheet and emits change events.
+        if style!=self.styleSheet():super().setStyleSheet(style)
     def resizeEvent(self,event):
         super().resizeEvent(event);self._fit_period()
     def showEvent(self,event):
@@ -2362,12 +2365,16 @@ class PeriodWeightLabel(QLabel):
         self._period_fitting=True
         try:
             self.ensurePolished();area=self.contentsRect();width=max(1,area.width()-4);height=max(1,area.height()-4)
+            fit_key=(original,width,height,self.font().toString(),self.styleSheet(),
+                     self.logicalDpiX(),self.logicalDpiY(),self.devicePixelRatioF())
+            if fit_key==getattr(self,'_period_fit_key',None):return
             for scale in (1.,.95,.9,.85,.8,.75,.7,.65,.6):
                 text=re.sub(r'font-size:(\d+)px',lambda m:'font-size:'+str(max(6,round(int(m[1])*scale)))+'px',original)
                 text='<div style="font-family:Segoe UI;font-size:'+str(max(6,round(10*scale)))+'px;font-weight:700"><nobr>'+text.replace('<br>','</nobr><br><nobr>')+'</nobr></div>'
                 doc=QTextDocument();doc.documentLayout().setPaintDevice(self);doc.setDocumentMargin(0);doc.setDefaultFont(self.font());doc.setHtml(text);doc.setTextWidth(width)
                 if doc.size().height()<=height and doc.idealWidth()<=width:break
             if self.text()!=text:super().setText(text)
+            self._period_fit_key=fit_key
         finally:self._period_fitting=False
 
 
