@@ -33,6 +33,9 @@ for name,sha in contract['unchanged_files'].items():
   assert digest(raw,name)==change['new_sha256'],'Reply module differs from audited repair'
   raw=change['old'].encode()
  if name=='oak_rvc2.py':
+  size_change=json.loads((ROOT/'oak_size_pipeline_change.json').read_text())
+  assert digest(raw,name)==size_change['new_sha256'],'OAK graph differs from audited bounded classifier addition'
+  raw=size_change['old'].encode()
   change=json.loads((ROOT/'preview_pipeline_change.json').read_text())
   text=raw.decode().replace('\r\n','\n')
   assert text.count(change['new'])==1

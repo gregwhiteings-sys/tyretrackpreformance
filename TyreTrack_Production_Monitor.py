@@ -1199,7 +1199,7 @@ class OakSource:
         self.worker_max_read_gap_ms = 0.0
 
         from oak_rvc2 import build_pipeline
-        pipeline = build_pipeline(dai, resource_path("rvc2_models"), recording=True, foreign_enabled=foreign_enabled)
+        pipeline = build_pipeline(dai, resource_path("rvc2_models"), recording=True, foreign_enabled=foreign_enabled, size_classifier=True)
         self.capture_fps = 15.0
         self.latest_neural_output = None
         self.last_read_neural_output = None
@@ -1233,6 +1233,9 @@ class OakSource:
             self.foreign_frame_queue = self.device.getOutputQueue("foreign_rgb", maxSize=4, blocking=False) if foreign_enabled else None
             self.foreign_nn_queue = self.device.getOutputQueue("foreign_nn", maxSize=8, blocking=False) if foreign_enabled else None
             self.live_queue = self.device.getOutputQueue("live", maxSize=1, blocking=False)
+            from oak_size_classifier import Client
+            self.size_model = Client(dai,self.device.getInputQueue('size_classifier_in',maxSize=1,blocking=False),
+                self.device.getOutputQueue('size_classifier_out',maxSize=1,blocking=False))
             self.encoded_queue = self.device.getOutputQueue("recording", maxSize=120, blocking=False)
             self.preview_reader = threading.Thread(target=self._preview_loop,
                 name="OAK independent live preview", daemon=True)
@@ -1704,6 +1707,8 @@ class CounterWorker(QThread):
             'test' if self.manual_test or self.source_kind!='oak' else 'production',self.source_kind)
         self.show_belt_edges = False
         self.belt_assist = BeltWidthAssist()
+        self.observe_size_decisions={}
+        self.oak_size_model=None
         self.size_classifier=ThreeClassSizer()
         self.pending_size_counts={}
         self.pending_size_trial=None
@@ -1775,10 +1780,20 @@ class CounterWorker(QThread):
         # few frames before committing its single class. Preserve crossing time.
         for ident,item in list(self.pending_size_counts.items()):
             decision=self.size_classifier.decision(ident,self.processing_frame)
-            ready=decision['diameter_mm'] is not None
-            if not (ready or force or self.processing_frame-item['frame']>=30 or time.monotonic()-item['mono']>=5):continue
+            if self.oak_size_model is not None:
+                old_decision=self.observe_size_decisions.get(ident,decision)
+                decision=self.oak_size_model.decision(ident)
+                decision['observe_only_size_class']=old_decision['final_class']
+                decision['observe_only_diameter_mm']=old_decision['diameter_mm']
+                decision['calibration']=old_decision['calibration']
+                ready=decision['classifier_ready']
+            else:
+                ready=decision['diameter_mm'] is not None
+            frame_limit=90 if self.oak_size_model is not None else 30
+            seconds_limit=8 if self.oak_size_model is not None else 5
+            if not (ready or force or self.processing_frame-item['frame']>=frame_limit or time.monotonic()-item['mono']>=seconds_limit):continue
             if not ready:
-                decision['fallback_reason']='No reliable measurement before '+('shutdown/recovery' if force else '30-frame / 5-second deadline')
+                decision['fallback_reason']='No reliable measurement before '+('shutdown/recovery' if force else str(frame_limit)+'-frame / '+str(seconds_limit)+'-second deadline')
             kind=decision['final_class']
             log_count(item['source'],ident,item['confidence'],kind,0.0,counted_at=item['stamp'])
             # A successful production commit must never be retried if review I/O fails.
@@ -1790,10 +1805,10 @@ class CounterWorker(QThread):
                 timestamp=item['stamp'].isoformat(),scope='test' if self.manual_test else 'production',
                 source=item['source'],session_id=self.audit_session,track_id=int(ident),
                 frame_sequence=item['sequence'],measurement_frame=self.processing_frame,
-                count_frame=item['frame'],mode='size-production-trial',
+                count_frame=item['frame'],mode='oak-classifier-production-trial' if self.oak_size_model is not None else 'size-production-trial',
                 disagreement=item['original']!=kind,size_disagreement=item['original']!=kind,
                 recording_reference=item['recording'],
-                note='One accepted crossing; class finalised within 30 frames. Original vote retained; no snapshot.')
+                note='One accepted crossing; class finalised within bounded deadline. Old OAK and size rule observe-only; no snapshot.')
             try:self.audit.submit('tyre',decision,None,key='tyre:'+self.audit_session+':'+str(ident))
             except Exception as exc:self.review_status.emit('AI Review not saved: '+str(exc))
             self.counted.emit(ident,float(item['confidence']))
@@ -1936,6 +1951,7 @@ class CounterWorker(QThread):
                 source = OakSource(str(self.source or ""), foreign_enabled=self.foreign_enabled)
                 if self.foreign_enabled:self.foreign_status.emit("OAK foreign-object model · 3 matching detections required")
                 self.oak_source = source
+                self.oak_size_model=getattr(source,'size_model',None)
                 if self.foreign_enabled:
                     digest=hashlib.sha256()
                     with open(resource_path("rvc2_models/foreign/foreign_object.blob"),"rb") as model_file:
@@ -2018,8 +2034,12 @@ class CounterWorker(QThread):
                     self.size_trial_enabled=bool(self.pending_size_trial)
                     self.pending_size_trial=None
                     self.size_classifier.reset()
+                    self.observe_size_decisions.clear()
+                    if self.oak_size_model is not None:self.oak_size_model.reset()
                 if self.pending_belt_settings is not None:
                     self.finish_size_counts(force=True)
+                    self.observe_size_decisions.clear()
+                    if self.oak_size_model is not None:self.oak_size_model.reset()
                     self.belt_assist = BeltWidthAssist(self.pending_belt_settings)
                     self.pending_belt_settings = None
                 if self.pending_span is not None:
@@ -2123,6 +2143,8 @@ class CounterWorker(QThread):
                     self.finish_size_counts(force=True)
                     self.belt_assist.reset()
                     self.size_classifier.reset()
+                    self.observe_size_decisions.clear()
+                    if self.oak_size_model is not None:self.oak_size_model.reset()
                     # Completed line counts remain; new track IDs use a new namespace.
                     # Continue reading frames, including recording this one.
                     if self.review_writer is not None:
@@ -2178,9 +2200,13 @@ class CounterWorker(QThread):
                                 float(confidence)
                             )
 
+                        if self.size_trial_enabled and self.oak_size_model is not None:
+                            self.oak_size_model.observe(track_id,frame,box,list(zip(ids,boxes)),self.belt_assist.edges,confidence>=self.confidence)
                         if self.size_trial_enabled:
                             self.size_classifier.observe(track_id,box,list(zip(ids,boxes)),width,height,
                                 self.processing_frame,confidence>=self.confidence,self.belt_assist.settings)
+                            observed_size=self.size_classifier.decision(track_id,self.processing_frame)
+                            if observed_size['diameter_mm'] is not None:self.observe_size_decisions[track_id]=observed_size
                         if self.live_comparison_enabled:
                             self.belt_assist.observe(track_id, box, list(zip(ids, boxes)),
                                 width, height, self.processing_frame, confidence >= self.confidence)
@@ -2212,6 +2238,8 @@ class CounterWorker(QThread):
                         size_evidence = None
                         if self.size_trial_enabled:
                             size_evidence=self.size_classifier.decision(track_id,self.processing_frame)
+                            if self.oak_size_model is not None:
+                                size_evidence=self.oak_size_model.decision(track_id)
                             tyre_type=size_evidence["final_class"]
                         if tyre_type == "passenger":
                             display_type = "PASSENGER"
@@ -2308,6 +2336,8 @@ class CounterWorker(QThread):
                         self.confirmed_ids.discard(track_id)
                         self.last_seen_frame.pop(track_id, None)
                         self.save_pending_comparison(track_id)
+                        self.observe_size_decisions.pop(track_id,None)
+                        if self.oak_size_model is not None:self.oak_size_model.forget(track_id)
                         self.belt_assist.forget(track_id)
                         self.size_classifier.forget(track_id)
 
@@ -3781,9 +3811,9 @@ class Main(QMainWindow):
             )
         )
         line_layout.addWidget(self.conf)
-        self.size_trial_checkbox=QCheckBox("3-class SIZE TRIAL · production")
+        self.size_trial_checkbox=QCheckBox("3-class OAK classifier · production trial")
         self.size_trial_checkbox.setChecked(get_state('three_class_size_trial','1')=='1')
-        self.size_trial_checkbox.setToolTip('1180 mm belt; <680 mm Passenger, 680–759 mm Standard SUV, >=760 mm Heavy 4x4. Unmeasurable defaults to Passenger. Size estimates, not verified construction. Original OAK class retained in AI Review. No extra model or snapshots. Disable to return to original OAK labels for new counts.')
+        self.size_trial_checkbox.setToolTip('OAK MobileNetV2 classifier, trained on provisional 1180 mm belt size labels: Passenger below680 mm, SUV680–759 mm, Heavy4x4>=760 mm. Small tyres are Passenger. Two confident classifications required; otherwise Passenger. Original OAK vote and previous size-rule result retained observe-only in AI Review. No additional snapshots or PC AI inference. Disable to use original OAK labels for new counts.')
         def size_trial_change(checked):
             set_state('three_class_size_trial','1' if checked else '0')
             if getattr(self,'worker',None) is not None:

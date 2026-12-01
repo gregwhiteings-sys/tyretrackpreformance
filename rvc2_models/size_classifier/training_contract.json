@@ -1,0 +1,56 @@
+{
+  "class_names": [
+    "passenger",
+    "standard_suv",
+    "heavy_4x4"
+  ],
+  "class_ids": {
+    "passenger": 0,
+    "standard_suv": 1,
+    "heavy_4x4": 2
+  },
+  "thresholds_mm": [
+    680,
+    760
+  ],
+  "belt_width_mm": 1180,
+  "crop_method": "square centred on target box, side=round(1.25*local_belt_width_pixels), resize320; ImageNet RGB normalization at inference224",
+  "reference_y": 198,
+  "reference_zone_y": [
+    190,
+    206
+  ],
+  "production_ready": false,
+  "label_status": "provisional size-rule labels, not sidewall confirmed",
+  "unknown_size_training_policy": "exclude from classifier, retain generic detector positives; never teach Passenger fallback as visual truth",
+  "detector_input_crop": [
+    130,
+    90,
+    510,
+    280
+  ],
+  "future_day_acceptance_required": true,
+  "detector_kind": "detector_three_class",
+  "classifier_architecture": "torchvision.mobilenet_v2",
+  "input_shape": [
+    1,
+    3,
+    224,
+    224
+  ],
+  "input_color": "RGB",
+  "input_scale": "divide by255, then normalize ImageNet mean/std",
+  "mean": [
+    0.485,
+    0.456,
+    0.406
+  ],
+  "std": [
+    0.229,
+    0.224,
+    0.225
+  ],
+  "output": "3 logits; apply softmax",
+  "dataset_fingerprint": "b45c711c8cae2dfff99c2dc18c200b2f24b694596bb634466977c3aec4c6c702",
+  "classifier_sha256": "b822d11cb660a6e89c2e3e38879c766b0fa7279e59991fd059ded8ac94832209"
+}

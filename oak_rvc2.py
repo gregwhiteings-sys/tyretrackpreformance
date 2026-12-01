@@ -36,7 +36,7 @@ def validate_models(dai,root):
         if list(blob.networkOutputs[name].dims)!=dims:raise ValueError('Foreign tensor shape mismatch')
     return True
 
-def build_pipeline(dai,root,recording=False,foreign_enabled=True):
+def build_pipeline(dai,root,recording=False,foreign_enabled=True,size_classifier=False):
     root=Path(root);validate_models(dai,root)
     p=dai.Pipeline();camera=p.create(dai.node.ColorCamera)
     camera.setBoardSocket(dai.CameraBoardSocket.CAM_A)
@@ -69,6 +69,9 @@ def build_pipeline(dai,root,recording=False,foreign_enabled=True):
         manip.out.link(nn.input)
         stream('nn' if tyre else 'foreign_nn',nn.out,8)
         stream('rgb' if tyre else 'foreign_rgb',nn.passthrough,4)
+    if size_classifier:
+        from oak_size_classifier import add_pipeline
+        add_pipeline(dai,p,root/'size_classifier/classifier.blob')
     return p
 
 def read_layers(packet,kind):

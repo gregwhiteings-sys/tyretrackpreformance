@@ -20,11 +20,13 @@ class Packet:
 class Q:
  def __init__(self,items):self.items=list(items)
  def tryGet(self):return self.items.pop(0) if self.items else None
+ def trySend(self,packet):return False
 class Device:
  def __init__(self,*args):
-  self.queues={'recording':Q([]),'live':Q([Packet(23)]),'rgb':Q([Packet(9),Packet(10)]),
+  self.queues={'size_classifier_out':Q([]),'recording':Q([]),'live':Q([Packet(23)]),'rgb':Q([Packet(9),Packet(10)]),
                'nn':Q([Packet(10,True),Packet(99,True)])}
  def getOutputQueue(self,name,**kw):return self.queues[name]
+ def getInputQueue(self,name,**kw):assert name=='size_classifier_in';return Q([])
  def close(self):pass
 original=m.dai.Device;m.dai.Device=Device
 source=None

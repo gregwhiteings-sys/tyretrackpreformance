@@ -1,0 +1,21 @@
+{
+  "source_onnx_sha256": "b822d11cb660a6e89c2e3e38879c766b0fa7279e59991fd059ded8ac94832209",
+  "blob_sha256": "30023e66e200296759c7f0bf8e4279d89a89f9311c0da7b46075ab991137e958",
+  "openvino": "2022.1",
+  "shaves": 2,
+  "cmx_slices": 2,
+  "input": "RGB planar U8,1x3x224x224",
+  "embedded_mean": [
+    123.675,
+    116.28,
+    103.53
+  ],
+  "embedded_scale": [
+    58.395,
+    57.12,
+    57.375
+  ],
+  "reverse_input_channels": false,
+  "output": "3 logits in passenger,standard_suv,heavy_4x4 order",
+  "status": "owner-authorized production trial; no independent-day acceptance or hardware timing test yet"
+}
