@@ -59,7 +59,7 @@ class ReviewCards(QFrame):
             value=FitLabel('—');value.setAlignment(Qt.AlignRight|Qt.AlignVCenter);value.setStyleSheet('font:700 19px "Segoe UI";color:#74caff;')
             line.addWidget(label,1);line.addWidget(value,1);right.addLayout(line);self.values[key]=value
         right.addStretch(1)
-        note=FitLabel('Comparison only · no additional counts');note.setStyleSheet('font:11px "Segoe UI";');right.addWidget(note)
+        note=FitLabel('Review only · not added');note.setStyleSheet('font:11px "Segoe UI";');right.addWidget(note)
         self.set_enabled(enabled)
 
     def set_enabled(self,enabled):
