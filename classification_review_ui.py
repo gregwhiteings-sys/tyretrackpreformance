@@ -18,7 +18,7 @@ def open_review(parent,store,today,scope_default="production",kind_default=None)
     disagreements=QCheckBox('Tyre disagreements only');filters.addWidget(disagreements)
     refresh=QPushButton('Refresh');filters.addWidget(refresh)
     stats=QLabel();stats.setWordWrap(True);layout.addWidget(stats)
-    table=QTableWidget(0,9);table.setHorizontalHeaderLabels(['Time','Type','Original prediction','Diameter ~mm','Size suggestion','Assisted proposal','Used for count','Review','Reason'])
+    table=QTableWidget(0,9);table.setHorizontalHeaderLabels(['Time','Type','Old OAK · observe only','Diameter ~mm','Size suggestion','Assisted proposal','Used for count','Review','Reason'])
     table.setSelectionBehavior(QTableWidget.SelectRows);table.setEditTriggers(QTableWidget.NoEditTriggers)
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents);layout.addWidget(table)
     image=QLabel('Select a record to see its evidence');image.setMinimumHeight(200);image.setAlignment(Qt.AlignCenter);layout.addWidget(image)
@@ -68,7 +68,7 @@ def open_review(parent,store,today,scope_default="production",kind_default=None)
         if value[0]=='rows':
             _,rows,s,total=value;state['rows']=rows;table.setRowCount(len(rows))
             counts=lambda c:f"Passenger {c.get('passenger',0)}, Standard SUV {c.get('standard_suv',0)}, Heavy 4x4 {c.get('heavy_4x4',0)}, Legacy SUV/4x4 {c.get('4x4',0)}, unclassified {c.get('unknown',0)}"
-            stats.setText(f"Date totals: tyres {s['tyres']} · measured {s['measured']} · disagreements {s['disagreements']} · foreign alerts {s['foreign']} · human-marked false alerts {s['false_alerts']} · unreviewed {s['unreviewed']}. Showing latest {len(rows)} of {total} matching records. Original: {counts(s['original_counts'])} · Size / production proposal: {counts(s['assisted_counts'])}. Agreement is not accuracy.")
+            stats.setText(f"Date totals: tyres {s['tyres']} · measured {s['measured']} · disagreements {s['disagreements']} · foreign alerts {s['foreign']} · human-marked false alerts {s['false_alerts']} · unreviewed {s['unreviewed']}. Showing latest {len(rows)} of {total} matching records. Original: {counts(s['original_counts'])} · Production proposal: {counts(s['assisted_counts'])}. Agreement is not accuracy.")
             for i,r in enumerate(rows):
                 p=r['payload'];mm=p.get('diameter_mm');values=[r['stamp'],r['kind'],p.get('original_class',p.get('predicted_class','Suspected overlap' if r['kind']=='overlap' else '')),f'{mm:.0f}' if mm is not None else 'Not measurable',p.get('size_candidate') or 'Uncertain',p.get('assisted_class',''),(str(p.get('counted_tracks',0))+' / '+str(p.get('observed_tracks',0))+' tracked' if r['kind']=='overlap' else p.get('final_class','')),r['status'],r['reason']]
                 for j,v in enumerate(values):table.setItem(i,j,QTableWidgetItem(str(v)))
@@ -90,7 +90,7 @@ def open_review(parent,store,today,scope_default="production",kind_default=None)
         else:image.clear();image.setText('Evidence image unavailable')
         a=r.get('adjustment',{});missed.setValue(a.get('quantity',0));adjustment_class.setCurrentIndex(max(0,adjustment_class.findData(a.get('tyre_type','unknown'))));reviewer.setText(a.get('reviewer',''))
         adjustment_notice.setText(f"Confirmed missed adjustment: +{a.get('quantity',0)} | revision {a.get('revision',0)}. Set the absolute missed quantity, not an extra addition. Notes above must explain the evidence; zero reverses it.")
-        p=r['payload'];detail.setText('ID: '+r['id']+' | '+json_text(p))
+        p=r['payload'];detail.setText(('New OAK: '+str(p.get('final_class'))+' | Previous size rule (observe only): '+str(p.get('observe_only_size_class'))+' | Old OAK (observe only): '+str(p.get('original_class'))+'\n' if p.get('classification_model') else '')+'ID: '+r['id']+' | '+json_text(p))
     table.itemSelectionChanged.connect(choose)
     def write_review():
         r=selected()
