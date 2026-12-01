@@ -34,6 +34,7 @@ import uuid
 from dataclasses import asdict
 from classification_review import ReviewStore, comparison
 from belt_width_assist import BeltSettings, BeltWidthAssist, confirmed_site_width
+from three_class_size import ThreeClassSizer, LABELS as SIZE_LABELS
 from PyQt5.QtCore import QLockFile
 import time
 import traceback
@@ -338,6 +339,7 @@ from collections import defaultdict
 def tyre_class_name(name):
     name = str(name).strip().lower()
 
+    if name in ("standard_suv","heavy_4x4","truck"):return name
     if name == "passenger":
         return "passenger"
 
@@ -396,7 +398,7 @@ def classification_counts(start=None, end=None, source=None):
 
     result = {
         "passenger": 0,
-        "4x4": 0,
+        "4x4": 0, "standard_suv": 0, "heavy_4x4": 0, "truck": 0,
         "unknown": 0
     }
 
@@ -420,7 +422,8 @@ def log_count(
     track_id,
     confidence,
     tyre_type="unknown",
-    class_confidence=0.0
+    class_confidence=0.0,
+    counted_at=None
 ):
     if source == OAK_TEST_NAME:
         log_oak_test_count(source,track_id,confidence,tyre_type,class_confidence)
@@ -437,13 +440,13 @@ def log_count(
             VALUES(?,?,?,?,?,?,?)
             """,
             (
-                datetime.now().isoformat(),
+                counted_at.isoformat() if counted_at is not None else datetime.now().isoformat(),
                 source,
                 int(track_id),
                 float(confidence),
                 tyre_type,
                 float(class_confidence),
-                time.time()
+                counted_at.timestamp() if counted_at is not None else time.time()
             )
         )
 
@@ -495,7 +498,7 @@ def export_classification_csv(day=None):
         if hour not in hours:
             hours[hour] = {
                 "passenger": 0,
-                "4x4": 0,
+                "4x4": 0, "standard_suv": 0, "heavy_4x4": 0, "truck": 0,
                 "unknown": 0
             }
 
@@ -515,7 +518,10 @@ def export_classification_csv(day=None):
             "Date",
             "Hour",
             "Passenger",
-            "SUV / 4x4",
+            "Legacy SUV / 4x4",
+            "Standard SUV",
+            "Heavy 4x4 / light truck",
+            "Full-size truck (legacy)",
             "Unknown",
             "Total"
         ])
@@ -530,8 +536,9 @@ def export_classification_csv(day=None):
                 hour,
                 passenger,
                 suv,
+                totals["standard_suv"],totals["heavy_4x4"],totals["truck"],
                 unknown,
-                passenger + suv + unknown
+                sum(totals.values())
             ])
 
     return output
@@ -758,8 +765,8 @@ def production_report_counts(start, end):
             (OAK_NAME, day_start.timestamp(), end.timestamp())
         ).fetchall()
         all_time = con.execute("SELECT COUNT(*) FROM counts WHERE source=?", (OAK_NAME,)).fetchone()[0]
-    hourly_types = {"passenger": 0, "4x4": 0, "unknown": 0}
-    daily_types = {"passenger": 0, "4x4": 0, "unknown": 0}
+    hourly_types = {"passenger": 0, "4x4": 0, "standard_suv": 0, "heavy_4x4": 0, "truck": 0, "unknown": 0}
+    daily_types = {"passenger": 0, "4x4": 0, "standard_suv": 0, "heavy_4x4": 0, "truck": 0, "unknown": 0}
     hourly = 0
     for epoch, tyre_type in rows:
         kind = tyre_class_name(tyre_type)
@@ -785,11 +792,17 @@ def build_hourly_report(start, end):
         f"OAK HOURLY TOTAL: {r['hourly']}\n"
         f"Passenger: {h['passenger']}\n"
         f"SUV / 4x4: {h['4x4']}\n"
+        f"Standard SUV: {h.get('standard_suv',0)}\n"
+        f"Heavy 4x4 / light truck: {h.get('heavy_4x4',0)}\n"
+        f"Full-size truck (legacy): {h.get('truck',0)}\n"
         f"Unknown: {h['unknown']}\n"
         f"AVERAGE FLOW: {flow:.2f} tyres/min\n\n"
         f"OAK DAILY TOTAL: {r['daily']}\n"
         f"Passenger: {d['passenger']}\n"
         f"SUV / 4x4: {d['4x4']}\n"
+        f"Standard SUV: {d.get('standard_suv',0)}\n"
+        f"Heavy 4x4 / light truck: {d.get('heavy_4x4',0)}\n"
+        f"Full-size truck (legacy): {d.get('truck',0)}\n"
         f"Unknown: {d['unknown']}\n\n"
         f"ALL-TIME TOTAL: {r['all_time']}\n"
         "Video-file and webcam tests are excluded.\n"
@@ -1691,13 +1704,17 @@ class CounterWorker(QThread):
             'test' if self.manual_test or self.source_kind!='oak' else 'production',self.source_kind)
         self.show_belt_edges = False
         self.belt_assist = BeltWidthAssist()
+        self.size_classifier=ThreeClassSizer()
+        self.pending_size_counts={}
+        self.pending_size_trial=None
+        self.size_trial_enabled=source_kind=="oak" and get_state("three_class_size_trial","1")=="1"
         self.pending_belt_settings = None
         self.class_votes = defaultdict(
             lambda: defaultdict(float)
         )
         self.session_type_counts = {
             "passenger": 0,
-            "4x4": 0,
+            "4x4": 0, "standard_suv": 0, "heavy_4x4": 0, "truck": 0,
             "unknown": 0
         }
         self.previous_side = {}
@@ -1752,6 +1769,34 @@ class CounterWorker(QThread):
         self.audit.submit('tyre',payload,image if image is not None else original_image,
             key='tyre:'+self.audit_session+':'+str(track_id))
         self.record_candidate_trial(payload,image if image is not None else original_image)
+
+    def finish_size_counts(self,force=False):
+        # Three-line counting accepts at the first line; measure through the next
+        # few frames before committing its single class. Preserve crossing time.
+        for ident,item in list(self.pending_size_counts.items()):
+            decision=self.size_classifier.decision(ident,self.processing_frame)
+            ready=decision['diameter_mm'] is not None
+            if not (ready or force or self.processing_frame-item['frame']>=30 or time.monotonic()-item['mono']>=5):continue
+            if not ready:
+                decision['fallback_reason']='No reliable measurement before '+('shutdown/recovery' if force else '30-frame / 5-second deadline')
+            kind=decision['final_class']
+            log_count(item['source'],ident,item['confidence'],kind,0.0,counted_at=item['stamp'])
+            # A successful production commit must never be retried if review I/O fails.
+            del self.pending_size_counts[ident]
+            self.session_type_counts[kind]+=1
+            self.session_count+=1
+            self.overlap_review.counted(ident,item['stamp'].isoformat(),kind)
+            decision.update(original_class=item['original'],visual_vote=item['vote'],
+                timestamp=item['stamp'].isoformat(),scope='test' if self.manual_test else 'production',
+                source=item['source'],session_id=self.audit_session,track_id=int(ident),
+                frame_sequence=item['sequence'],measurement_frame=self.processing_frame,
+                count_frame=item['frame'],mode='size-production-trial',
+                disagreement=item['original']!=kind,size_disagreement=item['original']!=kind,
+                recording_reference=item['recording'],
+                note='One accepted crossing; class finalised within 30 frames. Original vote retained; no snapshot.')
+            try:self.audit.submit('tyre',decision,None,key='tyre:'+self.audit_session+':'+str(ident))
+            except Exception as exc:self.review_status.emit('AI Review not saved: '+str(exc))
+            self.counted.emit(ident,float(item['confidence']))
 
     def candidate_crop_context(self,box,boxes,width,height,index,sequence):
         try:
@@ -1963,11 +2008,18 @@ class CounterWorker(QThread):
                     capture.submit(payload,image)
             self.overlap_review.on_evidence=training_evidence
             while self.running:
+                self.finish_size_counts()
                 # Camera remains connected outside production hours. Only the count gate changes.
                 if self.pause_day is not None and self.pause_day != brisbane_now().date():
                     self.operator_paused = False
                     self.pause_day = None
+                if self.pending_size_trial is not None:
+                    self.finish_size_counts(force=True)
+                    self.size_trial_enabled=bool(self.pending_size_trial)
+                    self.pending_size_trial=None
+                    self.size_classifier.reset()
                 if self.pending_belt_settings is not None:
+                    self.finish_size_counts(force=True)
                     self.belt_assist = BeltWidthAssist(self.pending_belt_settings)
                     self.pending_belt_settings = None
                 if self.pending_span is not None:
@@ -2068,7 +2120,9 @@ class CounterWorker(QThread):
                     self.last_seen_frame.clear()
                     self.class_votes.clear()
                     for ident in list(self.pending_comparisons):self.save_pending_comparison(ident)
+                    self.finish_size_counts(force=True)
                     self.belt_assist.reset()
+                    self.size_classifier.reset()
                     # Completed line counts remain; new track IDs use a new namespace.
                     # Continue reading frames, including recording this one.
                     if self.review_writer is not None:
@@ -2124,6 +2178,9 @@ class CounterWorker(QThread):
                                 float(confidence)
                             )
 
+                        if self.size_trial_enabled:
+                            self.size_classifier.observe(track_id,box,list(zip(ids,boxes)),width,height,
+                                self.processing_frame,confidence>=self.confidence,self.belt_assist.settings)
                         if self.live_comparison_enabled:
                             self.belt_assist.observe(track_id, box, list(zip(ids, boxes)),
                                 width, height, self.processing_frame, confidence >= self.confidence)
@@ -2153,9 +2210,15 @@ class CounterWorker(QThread):
 
                         size_changed = False
                         size_evidence = None
+                        if self.size_trial_enabled:
+                            size_evidence=self.size_classifier.decision(track_id,self.processing_frame)
+                            tyre_type=size_evidence["final_class"]
                         if tyre_type == "passenger":
                             display_type = "PASSENGER"
                             display_colour = (60, 220, 80)
+                        elif tyre_type in ("standard_suv","heavy_4x4"):
+                            display_type=SIZE_LABELS[tyre_type].upper()
+                            display_colour=(255,180,65) if tyre_type=="standard_suv" else (225,225,225)
                         elif tyre_type == "4x4":
                             display_type = "SUV / 4X4"
                             display_colour = (255, 140, 35)
@@ -2170,7 +2233,8 @@ class CounterWorker(QThread):
                         )
 
                         if size_evidence:
-                            label += f" size~{size_evidence['diameter_mm']:.0f}mm TRIAL"
+                            mm=size_evidence["diameter_mm"]
+                            label += f" ~{mm:.0f}mm TRIAL" if mm is not None else " Passenger default TRIAL"
                             if size_changed: label += " assisted"
                         if self.show_tyre_labels:
                             cv2.putText(
@@ -2196,14 +2260,21 @@ class CounterWorker(QThread):
                                 confidence >= self.confidence, (x2-x1,y2-y1))
                             if event and self.running and oak_in_operating_hours() and not self.operator_paused:
                                 tyre_type, class_conf = tyre_class_vote(self.class_votes.get(track_id, {}))
-                                log_count(source_name, track_id, confidence, tyre_type, class_conf)
-                                count_timestamp=brisbane_now().isoformat()
-                                self.overlap_review.counted(track_id,count_timestamp,tyre_type)
-                                self.overlap_events.counted(track_id,count_timestamp,self.processing_frame)
-                                self.session_type_counts[tyre_type] += 1
+                                count_stamp=brisbane_now()
                                 self.counted_ids.add(track_id)
-                                self.session_count += 1
-                                self.counted.emit(track_id, float(confidence))
+                                self.overlap_events.counted(track_id,count_stamp.isoformat(),self.processing_frame)
+                                self.overlap_review.counted(track_id,count_stamp.isoformat(),tyre_type)
+                                if self.size_trial_enabled:
+                                    self.pending_size_counts[track_id]=dict(source=source_name,confidence=float(confidence),
+                                        original=tyre_type,vote=class_conf,stamp=count_stamp,frame=self.processing_frame,
+                                        sequence=frame_sequence,recording=getattr(source,'recording_path',None),mono=time.monotonic())
+                                else:
+                                    log_count(source_name, track_id, confidence, tyre_type, class_conf)
+                                    self.session_type_counts[tyre_type] += 1
+                                    self.session_count += 1
+                                    self.counted.emit(track_id, float(confidence))
+
+                self.finish_size_counts()
 
 
                 auto_active=bool(self.overlap_auto_enabled and self.source_kind=='oak' and not self.manual_test
@@ -2238,6 +2309,7 @@ class CounterWorker(QThread):
                         self.last_seen_frame.pop(track_id, None)
                         self.save_pending_comparison(track_id)
                         self.belt_assist.forget(track_id)
+                        self.size_classifier.forget(track_id)
 
                 if self.show_belt_edges and self.belt_assist.settings.valid():
                     for index in (0,1):
@@ -2299,6 +2371,10 @@ class CounterWorker(QThread):
             self.status.emit(f"ERROR: {exc}")
 
         finally:
+            try:self.finish_size_counts(force=True)
+            except Exception as exc:
+                log("Size count finalisation failed: "+str(exc))
+                self.status.emit("ERROR: size count finalisation failed: "+str(exc))
             self.overlap_events.cancel()
             if self.overlap_background is not None:self.overlap_background.close()
             self.overlap_review.finish()
@@ -2993,7 +3069,7 @@ class Main(QMainWindow):
         self.class_summary.setFixedHeight(218)
         self.truck_lbl=QLabel("0")
         self.weight_labels={}
-        for key,name,label,colour,kg,epu in (("passenger","PASSENGER",self.passenger_lbl,"#38D996",8,1),("4x4","SUV / 4X4",self.suv_lbl,"#42B7FF",16,2),("truck","TRUCK",self.truck_lbl,"#f1f4f7",45,5)):
+        for key,name,label,colour,kg,epu in (("passenger","PASSENGER · SIZE",self.passenger_lbl,"#38D996",8,1),("standard_suv","SUV · SIZE TRIAL",self.suv_lbl,"#42B7FF",12,1.5),("heavy_4x4","4X4 · SIZE TRIAL",self.truck_lbl,"#f1f4f7",16,2)):
             card=metric_card(name,label,colour);card.setFixedHeight(70)
             card.layout().setDirection(QBoxLayout.TopToBottom)
             card.layout().setContentsMargins(8,2,8,2)
@@ -3012,7 +3088,7 @@ class Main(QMainWindow):
         counters_layout.addWidget(self.class_summary)
         for label in (self.day_lbl,self.total_lbl,self.passenger_lbl,self.suv_lbl,self.truck_lbl):
             label.setAlignment(Qt.AlignCenter)
-        for card in (daily,self.alltime_metric_card)+tuple(self.weight_labels[k].parentWidget() for k in ('passenger','4x4','truck')):
+        for card in (daily,self.alltime_metric_card)+tuple(self.weight_labels[k].parentWidget() for k in ('passenger','standard_suv','heavy_4x4')):
             card.findChild(QLabel,'metricName').setAlignment(Qt.AlignCenter)
         self.total_weight_lbl.setAlignment(Qt.AlignCenter)
         self.alltime_dates_lbl.setAlignment(Qt.AlignCenter)
@@ -3232,7 +3308,7 @@ class Main(QMainWindow):
         self.left_class_count_labels={}
         self.left_class_weight_labels={}
         self.left_class_strips=[]
-        for key in ("passenger","4x4","truck"):
+        for key in ("passenger","standard_suv","heavy_4x4"):
             self.left_class_count_labels[key]=QLabel("0 tyres",self.left_class_summary)
             self.left_class_weight_labels[key]=QLabel("0 kg",self.left_class_summary)
         self.left_class_summary.hide()
@@ -3705,6 +3781,15 @@ class Main(QMainWindow):
             )
         )
         line_layout.addWidget(self.conf)
+        self.size_trial_checkbox=QCheckBox("3-class SIZE TRIAL · production")
+        self.size_trial_checkbox.setChecked(get_state('three_class_size_trial','1')=='1')
+        self.size_trial_checkbox.setToolTip('1180 mm belt; <680 mm Passenger, 680–759 mm Standard SUV, >=760 mm Heavy 4x4. Unmeasurable defaults to Passenger. Size estimates, not verified construction. Original OAK class retained in AI Review. No extra model or snapshots. Disable to return to original OAK labels for new counts.')
+        def size_trial_change(checked):
+            set_state('three_class_size_trial','1' if checked else '0')
+            if getattr(self,'worker',None) is not None:
+                self.worker.pending_size_trial=bool(checked and self.worker.source_kind=='oak')
+        self.size_trial_checkbox.toggled.connect(size_trial_change)
+        line_layout.addWidget(self.size_trial_checkbox)
         line_layout.addWidget(QLabel("Belt size assist · experimental"))
         self.belt_enabled = QCheckBox("Use belt-width size support (check camera calibration)")
         self.belt_enabled.setChecked(False)
@@ -6093,7 +6178,7 @@ class Main(QMainWindow):
             self.production_status_lbl.setText(metrics["no_count_status"])
             self.all_time_lbl.setText("ALL TIME  " + str(metrics["all_time"]))
             types = self._dashboard_cache['types']
-            class_totals = {"passenger":0,"4x4":0}
+            class_totals = {"passenger":0,"4x4":0,"standard_suv":0,"heavy_4x4":0,"truck":0}
             for name,n in types:
                 key=tyre_class_name(name)
                 if key in class_totals:
@@ -6124,15 +6209,16 @@ class Main(QMainWindow):
 
     def refresh_weight_totals(self, types, test_mode=False):
         values=tyre_weight.totals(types,default_passenger=True)
-        for key,label in (("passenger",self.passenger_lbl),("4x4",self.suv_lbl),("truck",self.truck_lbl)):
-            label.setText(f"{values['counts'][key]:,}")
-            self.weight_labels[key].setText(f"{values['weights'][key]:,} kg")
+        for key,label in (("passenger",self.passenger_lbl),("standard_suv",self.suv_lbl),("heavy_4x4",self.truck_lbl)):
+            label.setText(f"{values['counts'].get(key,0):,}")
+            self.weight_labels[key].setText(f"{values['weights'].get(key,0):,} kg")
             if hasattr(self,"left_class_count_labels"):
-                self.left_class_count_labels[key].setText(f"{values['counts'][key]:,} tyres")
-                self.left_class_weight_labels[key].setText(f"{values['weights'][key]:,} kg")
+                self.left_class_count_labels[key].setText(f"{values['counts'].get(key,0):,} tyres")
+                self.left_class_weight_labels[key].setText(f"{values['weights'].get(key,0):,} kg")
+        legacy=sum(values['counts'].get(k,0) for k in ('4x4','truck'))
         prefix="TEST ESTIMATED WEIGHT" if test_mode else "ESTIMATED WEIGHT"
-        self.total_weight_lbl.setText(f"{prefix}: {values['total_kg']:,} kg · {values['total_epu']:,} EPU")
-        self.total_weight_lbl.setToolTip(f"{'Test session' if test_mode else 'Today’s production'}: {values['total_count']:,} counted tyres. Passenger 8 kg/1 EPU; SUV 16 kg/2 EPU; truck 45 kg/5 EPU. Weight is an estimate. {values['unknown']:,} unclassified source records use passenger 8 kg / 1 EPU for weight and EPU. Truck uses the requested 45 kg directly, not 5 × 8 kg.")
+        self.total_weight_lbl.setText(f"{prefix}: {values['total_kg']:,} kg · {values['total_epu']:,} EPU"+(f' · {legacy:,} legacy' if legacy else ''))
+        self.total_weight_lbl.setToolTip(f"{'Test session' if test_mode else 'Today’s production'}: {values['total_count']:,} counted tyres. Size trial: Passenger 8 kg/1 EPU; Standard SUV 12 kg/1.5 EPU; Heavy 4x4 16 kg/2 EPU. Legacy combined SUV/4x4 and full-size truck records remain separate and unchanged. Weight is an estimate. {values['unknown']:,} unclassified source records use passenger 8 kg / 1 EPU for weight and EPU. Legacy counts are included in total weight, not silently relabelled into the new classes.")
 
     def set_flow_rate(self, rate):
         text = f"{rate:.1f}"
@@ -6181,7 +6267,7 @@ class Main(QMainWindow):
         self.test_events = []
         if self.worker is not None:
             self.worker.session_count = 0
-            self.worker.session_type_counts = {"passenger": 0, "4x4": 0, "unknown": 0}
+            self.worker.session_type_counts = {"passenger": 0, "4x4": 0, "standard_suv": 0, "heavy_4x4": 0, "truck": 0, "unknown": 0}
             self.worker.counted_ids.clear()
         self.refresh_counts()
 
@@ -6436,8 +6522,8 @@ class Main(QMainWindow):
         self.alltime_dates_lbl.setStyleSheet("color:#dce3ea;font:700 10px 'Segoe UI';")
         self.day_lbl.setStyleSheet(f"color:#f7f8fa;font:900 {total_font_size}px 'Consolas';")
         for key,label,colour in (("passenger",self.passenger_lbl,"#38D996"),
-                                 ("4x4",self.suv_lbl,"#42B7FF"),
-                                 ("truck",self.truck_lbl,"#f1f4f7")):
+                                 ("standard_suv",self.suv_lbl,"#42B7FF"),
+                                 ("heavy_4x4",self.truck_lbl,"#f1f4f7")):
             card=self.weight_labels[key].parentWidget()
             card.setFixedHeight(class_row_height)
             label.setStyleSheet(f"color:{colour};font:900 {36 if expanded else 30}px 'Consolas';")

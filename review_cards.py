@@ -37,7 +37,7 @@ class ReviewCards(QFrame):
         self.enabled=bool(enabled)
         row=QHBoxLayout(self);row.setContentsMargins(0,0,0,0);row.setSpacing(8)
         self.cards=[]
-        for name,title,accent in [('overlapAdditionsCard','TODAY · OVERLAP +1','#57e5ca'),('observeOnlyCard','TODAY · BELT SIZE OBSERVE-ONLY','#74caff')]:
+        for name,title,accent in [('overlapAdditionsCard','TODAY · OVERLAP +1','#57e5ca'),('observeOnlyCard','ORIGINAL OAK · REVIEW ONLY','#74caff')]:
             card=QFrame();card.setObjectName(name);card.setFixedHeight(168)
             card.setMinimumWidth(0);card.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
             card.setStyleSheet(f'QFrame#{name} {{background:#14232b;border:1px solid #45616d;border-radius:6px;}} QLabel {{border:0;background:transparent;color:#c9e5ef;}}')
@@ -59,7 +59,7 @@ class ReviewCards(QFrame):
             value=FitLabel('—');value.setAlignment(Qt.AlignRight|Qt.AlignVCenter);value.setStyleSheet('font:700 19px "Segoe UI";color:#74caff;')
             line.addWidget(label,1);line.addWidget(value,1);right.addLayout(line);self.values[key]=value
         right.addStretch(1)
-        note=FitLabel('Not used for production totals');note.setStyleSheet('font:11px "Segoe UI";');right.addWidget(note)
+        note=FitLabel('Review only · not added');note.setStyleSheet('font:11px "Segoe UI";');right.addWidget(note)
         self.set_enabled(enabled)
 
     def set_enabled(self,enabled):
@@ -75,7 +75,7 @@ class ReviewCards(QFrame):
             self.setToolTip(str(result['error']));return
         self.setToolTip('');self.included.setText('Included in production total')
         self.additions.setText('+'+format(int(result.get('automatic_overlap_added',0)),','))
-        counts=result.get('assisted_counts',{})
+        counts=result.get('original_counts',{})
         for key,value in self.values.items():
             n=int(counts.get(key,0))+(int(counts.get('uncertain_or_unmeasured',0)) if key=='unknown' else 0)
             value.setText(format(n,','))

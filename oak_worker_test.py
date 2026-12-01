@@ -6,7 +6,7 @@ from PyQt5.QtCore import QCoreApplication
 import TyreTrack_Production_Monitor as m
 qt=QCoreApplication.instance() or QCoreApplication([])
 logged=[];statuses=[]
-m.log_count=lambda *args:logged.append(args)
+m.log_count=lambda *args,**kw:logged.append(args)
 m.oak_in_operating_hours=lambda:True
 m.YOLO=lambda *a,**k:(_ for _ in ()).throw(AssertionError('OAK must not load CPU tyre YOLO'))
 ys=list(range(260,95,-5))+list(range(95,251,5))
@@ -20,6 +20,7 @@ class SimulatedOak:
  def release(self):pass
 m.OakSource=SimulatedOak
 worker=m.CounterWorker('oak','','Bottom to Top',.35,.5)
+worker.size_trial_enabled=False  # This fixture verifies original immediate count-line timing.
 counted_frames=[]
 worker.counted.connect(lambda *args:counted_frames.append(worker.processing_frame))
 worker.status.connect(statuses.append)

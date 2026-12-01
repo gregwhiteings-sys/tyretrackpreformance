@@ -36,8 +36,8 @@ with DatabaseTemporaryDirectory() as folder:
  from management_reports import class_summary_rows
  summary=class_summary_rows(r)
  assert summary[1]==['Passenger','3','60.0%','0.024','28.2%']
- assert summary[2]==['SUV / 4x4','1','20.0%','0.016','18.8%']
- assert summary[3]==['Truck','1','20.0%','0.045','52.9%']
+ assert ['Legacy combined SUV / 4x4','1','20.0%','0.016','18.8%'] in summary
+ assert ['Full-size truck (legacy)','1','20.0%','0.045','52.9%'] in summary
  assert summary[-1]==['TOTAL','5','100.0%','0.085','100.0%']
  empty=class_summary_rows({'types':{}})
  assert empty[-1]==['TOTAL','0','0.0%','0.000','0.0%']

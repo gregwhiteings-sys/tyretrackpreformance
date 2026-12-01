@@ -158,8 +158,12 @@ def commentary(r):
     from machine_hours import running_hours_text
     return text+' '+running_hours_text(r.get('running_hours'))
 
+def report_classes(r):
+    # All new briefings show the three trial classes, even at zero.
+    return [('passenger','Passenger','#119b75'),('standard_suv','Standard SUV','#168aca'),('heavy_4x4','Heavy 4x4 / light truck','#657a8a')]+[(k,label,colour) for k,label,colour in [('4x4','Legacy combined SUV / 4x4','#bd8d25'),('truck','Full-size truck (legacy)','#8192a3')] if r['types'].get(k,0)]
+
 CLASS_WEIGHT_NOTE = ('Estimated weights, not weighbridge measurements: passenger 8 kg; '
-    'SUV / 4x4 16 kg; truck 45 kg per tyre. Unclassified source records use the passenger default. '
+    'Standard SUV 12 kg / 1.5 EPU; Heavy 4x4 / light truck 16 kg / 2 EPU. Size classes are provisional: <680 mm, 680–759 mm, >=760 mm on a 1180 mm belt. Unmeasurable tyres default to passenger. Legacy combined SUV / 4x4 stays 16 kg; full-size truck stays 45 kg. Unclassified source records use the passenger default. '
     'Automatic overlap +1 additions are already included using the passenger default; '
     'separate reviewed missed adjustments are shown separately. Classifications require verification.')
 
@@ -167,8 +171,8 @@ def class_summary_rows(r):
     """Use stored class events, never infer classes backwards from estimated weight."""
     values=totals(r['types'],default_passenger=True)
     rows=[['Tyre class','Tyres','% of tyres','Est. tonnes','% of weight']]
-    for key,label in zip(KINDS[:3],LABELS[:3]):
-        count=values['counts'][key];kg=values['weights'][key]
+    for key,label,_ in report_classes(r):
+        count=values['counts'].get(key,0);kg=values['weights'].get(key,0)
         rows.append([label,f'{count:,}',f"{100*count/values['total_count'] if values['total_count'] else 0:.1f}%",
             f'{kg/1000:,.3f}',f"{100*kg/values['total_kg'] if values['total_kg'] else 0:.1f}%"])
     rows.append(['TOTAL',f"{values['total_count']:,}",'100.0%' if values['total_count'] else '0.0%',
@@ -194,14 +198,14 @@ def safe_csv(value):
 
 def write_csv(r,path):
     with Path(path).open('w',newline='',encoding='utf-8-sig') as f:
-        w=csv.writer(f);w.writerow(['record_type','date','start_brisbane','end_brisbane','tyres','passenger','suv_4x4','truck','unclassified','estimated_kg','epu','details','estimated_tonnes','running_hours','tyres_per_running_hour','estimated_tonnes_per_running_hour'])
+        w=csv.writer(f);w.writerow(['record_type','date','start_brisbane','end_brisbane','tyres','passenger','suv_4x4','truck','unclassified','estimated_kg','epu','details','estimated_tonnes','running_hours','tyres_per_running_hour','estimated_tonnes_per_running_hour','standard_suv','heavy_4x4'])
         def row(kind,date='',start='',end='',count='',types=None,details='',hours='',rate='',tonnes_rate=''):
             types=types or {};v=totals(types)
-            w.writerow([safe_csv(x) for x in [kind,date,start,end,count,*[types.get(k,0) for k in KINDS],v['total_kg'],v['total_epu'],details,v['total_kg']/1000,hours,rate,tonnes_rate]])
+            w.writerow([safe_csv(x) for x in [kind,date,start,end,count,*[types.get(k,0) for k in KINDS],v['total_kg'],v['total_epu'],details,v['total_kg']/1000,hours,rate,tonnes_rate,types.get('standard_suv',0),types.get('heavy_4x4',0)]])
         row('PERIOD_TOTAL',r['start'][:10],r['start'],r['end'],r['total'],r['types'],'Estimated class weights; Brisbane UTC+10. '+commentary(r))
-        for key,label in zip(KINDS[:3],LABELS[:3]):
+        for key,label,_ in report_classes(r):
             values=totals(r['types'],default_passenger=True)
-            row('CLASS_SUMMARY',r['start'][:10],count=values['counts'][key],types={key:values['counts'][key]},details=label+'; '+CLASS_WEIGHT_NOTE)
+            row('CLASS_SUMMARY',r['start'][:10],count=values['counts'].get(key,0),types={key:values['counts'].get(key,0)},details=label+'; '+CLASS_WEIGHT_NOTE)
         running=r.get('running_hours',{})
         for item in running.get('days',[]):
             # Structured fields report the same matched period as the human-readable summary.
@@ -279,15 +283,15 @@ def write_pdf(r,path,logo=None):
                 c.setFont('Brief',7);c.drawCentredString(x+step/2,10,label)
     class Mix(Flowable):
         height=118
-        def __init__(self,weight=False):Flowable.__init__(self);self.width=width;self.height=118;self.weight=weight
+        def __init__(self,weight=False):Flowable.__init__(self);self.width=width;self.height=max(118,30*len(report_classes(r)));self.weight=weight
         def draw(self):
             c=self.canv;total=r['weight']['total_kg'] if self.weight else r['total'];angle=90;cx=62;cy=57;radius=43
-            for i,k in enumerate(KINDS):
+            for i,(k,name,colour) in enumerate(report_classes(r)):
                 val=r['weight']['weights'].get(k,0) if self.weight else r['types'].get(k,0);span=360*val/total if total else 0
-                if span:c.setFillColor(colors.HexColor(COLOURS[i]));c.wedge(cx-radius,cy-radius,cx+radius,cy+radius,angle,span,fill=1,stroke=0)
+                if span:c.setFillColor(colors.HexColor(colour));c.wedge(cx-radius,cy-radius,cx+radius,cy+radius,angle,span,fill=1,stroke=0)
                 angle+=span
-                y=96-i*25;c.setFillColor(colors.HexColor(COLOURS[i]));c.rect(139,y-2,8,8,fill=1,stroke=0)
-                c.setFillColor(navy);c.setFont('Brief',9);c.drawString(155,y,LABELS[i]);c.setFont('BriefBold',9)
+                y=self.height-22-i*25;c.setFillColor(colors.HexColor(colour));c.rect(139,y-2,8,8,fill=1,stroke=0)
+                c.setFillColor(navy);c.setFont('Brief',9);c.drawString(155,y,name);c.setFont('BriefBold',9)
                 c.drawRightString(self.width-10,y,f'{val:,}   ({val/total*100 if total else 0:.1f}%)')
             c.setFillColor(colors.white);c.circle(cx,cy,26,fill=1,stroke=0)
             c.setFillColor(navy);c.setFont('BriefBold',10);c.drawCentredString(cx,cy,f'{total:,}');c.setFont('Brief',7);c.drawCentredString(cx,cy-12,'KG' if self.weight else 'TYRES')
@@ -326,10 +330,10 @@ def write_pdf(r,path,logo=None):
     kpis=[('TOTAL TYRES',f"{r['total']:,}"),('ESTIMATED WEIGHT',f"{r['weight']['total_kg']/1000:,.2f} tonnes"),('TOTAL EPU',f"{r['weight']['total_epu']:,}"),('TYRES / SCHEDULED HOUR',f"{r['average_hour']:,.1f}"),('BEST DAY',f"{r['best_day'][1]:,} tyres"),('ALL-TIME OAK COUNTS',f"{r['all_time']:,}")]
     tiles=[]
     for a in (0,3):tiles.append([Paragraph(f'<font size="7" color="#526779">{label}</font><br/><font name="BriefBold" size="17" color="#008b85">{value}</font>',ParagraphStyle(name='KPI',parent=styles['BriefBody'],leading=22)) for label,value in kpis[a:a+3]])
-    t=Table(tiles,colWidths=[width/3]*3);t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#edf5f8')),('BOX',(0,0),(-1,-1),.5,colors.HexColor('#d6e2e9')),('TOPPADDING',(0,0),(-1,-1),9),('BOTTOMPADDING',(0,0),(-1,-1),8)]));story +=[t,Spacer(1,9),p(commentary(r)),heading('Hourly production'+(' - combined clock hours' if r['weekly'] else '')),Bars([s['start'][:2] for s in r['slots']],[s['count'] for s in r['slots']]),heading('Monday-Friday production'),Bars([d['label'] for d in r['weekdays']],[None if d['future'] else d['count'] for d in r['weekdays']],h=99),heading('Tyre classifications'),Mix(),p('Passenger: 8 kg / 1 EPU. SUV / 4x4: 16 kg / 2 EPU. Truck: 45 kg / 5 EPU. Any unclassified source records default to passenger at 8 kg / 1 EPU for reporting. Truck figures require truck-labelled count data.'),PageBreak(),heading('Estimated weight by tyre class'),Mix(weight=True),p('Weight share uses kilograms, not tyre counts. Any unclassified source records default to passenger at 8 kg / 1 EPU. Passenger: 8 kg; SUV / 4x4: 16 kg; truck: 45 kg per tyre.'),p(f"Automatic overlap corrections included in recorded total: +{r.get('automatic_overlap_added',0)} (passenger weight default; assumes two tyres per overlap)."),heading('Production detail')]
-    rows=[['Brisbane slot','Tyres','Passenger','SUV / 4x4','Truck','Est. kg','Est. t']]
-    for s in r['slots']:rows.append([s['start']+'-'+s['end'],f"{s['count']:,}",s['types'].get('passenger',0),s['types'].get('4x4',0),s['types'].get('truck',0),totals(s['types'])['total_kg'],f"{totals(s['types'])['total_kg']/1000:,.3f}"])
-    story +=[table(rows,[width*.22,width*.12,width*.13,width*.15,width*.10,width*.14,width*.14]),p(f"Average flow: {r['flow_minute']:.2f} tyres/min | Best completed-slot flow: {r['peak_flow']:.2f} tyres/min"),p(f"Best day: {r['best_day'][0] or 'No history'} | Previous {'week' if r['weekly'] else 'working day'} ({r['previous_label']}): {r['previous_total']:,} tyres"),heading('No-count review and supervisor responses'),p(f"{len(r['no_count_gaps'])} count {'gap' if len(r['no_count_gaps'])==1 else 'gaps'} of 10+ minutes ({sum(g['minutes'] for g in r['no_count_gaps']):.1f} minutes combined). A count gap does not establish conveyor stoppage or camera availability.")]
+    t=Table(tiles,colWidths=[width/3]*3);t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#edf5f8')),('BOX',(0,0),(-1,-1),.5,colors.HexColor('#d6e2e9')),('TOPPADDING',(0,0),(-1,-1),9),('BOTTOMPADDING',(0,0),(-1,-1),8)]));story +=[t,Spacer(1,9),p(commentary(r)),heading('Hourly production'+(' - combined clock hours' if r['weekly'] else '')),Bars([s['start'][:2] for s in r['slots']],[s['count'] for s in r['slots']]),heading('Monday-Friday production'),Bars([d['label'] for d in r['weekdays']],[None if d['future'] else d['count'] for d in r['weekdays']],h=99),heading('Tyre classifications'),Mix(),p(CLASS_WEIGHT_NOTE),PageBreak(),heading('Estimated weight by tyre class'),Mix(weight=True),p('Weight share uses kilograms, not tyre counts. '+CLASS_WEIGHT_NOTE),p(f"Automatic overlap corrections included in recorded total: +{r.get('automatic_overlap_added',0)} (passenger weight default; assumes two tyres per overlap)."),heading('Production detail')]
+    rows=[['Brisbane slot','Tyres','Passenger','Legacy SUV/4x4','Truck','SUV','Heavy 4x4','Est. kg','Est. t']]
+    for s in r['slots']:rows.append([s['start']+'-'+s['end'],f"{s['count']:,}",s['types'].get('passenger',0),s['types'].get('4x4',0),s['types'].get('truck',0),s['types'].get('standard_suv',0),s['types'].get('heavy_4x4',0),totals(s['types'])['total_kg'],f"{totals(s['types'])['total_kg']/1000:,.3f}"])
+    story +=[table(rows,[width*.18,width*.09,width*.11,width*.12,width*.08,width*.08,width*.10,width*.12,width*.12]),p(f"Average flow: {r['flow_minute']:.2f} tyres/min | Best completed-slot flow: {r['peak_flow']:.2f} tyres/min"),p(f"Best day: {r['best_day'][0] or 'No history'} | Previous {'week' if r['weekly'] else 'working day'} ({r['previous_label']}): {r['previous_total']:,} tyres"),heading('No-count review and supervisor responses'),p(f"{len(r['no_count_gaps'])} count {'gap' if len(r['no_count_gaps'])==1 else 'gaps'} of 10+ minutes ({sum(g['minutes'] for g in r['no_count_gaps']):.1f} minutes combined). A count gap does not establish conveyor stoppage or camera availability.")]
     running=r.get('running_hours',{})
     if running:
         from machine_hours import running_hours_text
@@ -406,7 +410,7 @@ def make_email(settings,r,paths,snapshot=None):
         captured=datetime.fromtimestamp(Path(snapshot).stat().st_mtime,BRISBANE).strftime('%d %b %Y %H:%M:%S Brisbane')
         html=html.replace('</body>',f'<p>Dashboard captured {captured}:</p><img src="cid:dashboard_snapshot" alt="Dashboard reference" style="width:100%;max-width:900px;height:auto"></body>')
     html=html.replace('</body>', '<p><b>Production activity timeline:</b> included in the attached PDF and CSV. Count gaps alone do not establish conveyor downtime.</p></body>')
-    html=html.replace('</body>', '<h3>Estimated weight by tyre class</h3><img src="cid:weight_mix" alt="Estimated weight by class in kilograms" style="width:100%;max-width:620px"><p>Passenger: 8 kg; SUV / 4x4: 16 kg; truck: 45 kg per tyre. Unclassified source records use the passenger weight default.</p></body>')
+    html=html.replace('</body>', '<h3>Estimated weight by tyre class</h3><img src="cid:weight_mix" alt="Estimated weight by class in kilograms" style="width:100%;max-width:620px"><p>Passenger 8 kg / 1 EPU; Standard SUV 12 kg / 1.5 EPU; Heavy 4x4 16 kg / 2 EPU. Historical combined SUV/4x4 and full-size truck records retain their previous factors. Size estimates are provisional.</p></body>')
     msg.add_alternative(html,subtype='html')
     msg.get_body(preferencelist=('html',)).add_related(weight_chart_png(r),maintype='image',subtype='png',cid='<weight_mix>',disposition='inline',filename='Estimated_Weight_By_Class.png')
     for ext,mime in [('pdf',('application','pdf')),('csv',('text','csv'))]:msg.add_attachment(Path(paths[ext]).read_bytes(),maintype=mime[0],subtype=mime[1],filename=Path(paths[ext]).name)
@@ -445,14 +449,14 @@ def weight_chart_png(r):
     import reportlab
     font=ImageFont.truetype(str(Path(reportlab.__file__).parent/"fonts"/"Vera.ttf"),15)
     import io
-    image=Image.new('RGB',(620,230),'white');d=ImageDraw.Draw(image)
+    image=Image.new('RGB',(740,max(230,55*len(report_classes(r))+35)),'white');d=ImageDraw.Draw(image)
     total=r['weight']['total_kg'];angle=-90
-    for i,key in enumerate(KINDS[:3]):
+    for i,(key,name,colour) in enumerate(report_classes(r)):
         value=r['weight']['weights'].get(key,0);span=360*value/total if total else 0
-        if span:d.pieslice((10,10,220,220),angle,angle+span,fill=COLOURS[i])
+        if span:d.pieslice((10,10,220,220),angle,angle+span,fill=colour)
         angle+=span;y=35+i*55
-        d.rectangle((245,y,258,y+13),fill=COLOURS[i])
-        d.text((270,y),f"{LABELS[i]}: {value:,} kg ({value/total*100 if total else 0:.1f}%)",fill='#10283c',font=font)
+        d.rectangle((245,y,258,y+13),fill=colour)
+        d.text((270,y),f"{name}: {value:,} kg ({value/total*100 if total else 0:.1f}%)",fill='#10283c',font=font)
     if not total:d.text((40,110),'No assigned weight',fill='#10283c',font=font)
-    d.text((245,205),f'Total estimated weight: {total:,} kg',fill='#10283c',font=font)
+    d.text((245,image.height-25),f'Total estimated weight: {total:,} kg',fill='#10283c',font=font)
     out=io.BytesIO();image.save(out,format='PNG');return out.getvalue()

@@ -68,7 +68,7 @@ def build_snapshot(live,cache,now,camera_connected=False,target=0,test_mode=Fals
                 **weight_fields(item)) for index,item in enumerate(cache.get('month_weeks',[]))]
     return dict(schema=1,reporting_revision=2,health=health,activity=activity,captured_at=now.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'),
         today=live['daily'],this_hour=live['current_hour'],best_hour=best['count'] if best else 0,best_day=cache['best'][1],all_time=live['all_time'],
-        passenger=v['counts']['passenger'],suv=v['counts']['4x4'],truck=v['counts']['truck'],unclassified=0,estimated_kg=v['total_kg'],epu=v['total_epu'],
+        passenger=v['counts']['passenger'],suv=v['counts']['4x4']+v['counts'].get('standard_suv',0)+v['counts'].get('heavy_4x4',0),truck=v['counts']['truck'],unclassified=0,estimated_kg=v['total_kg'],epu=v['total_epu'],
         flow=metrics['flow_per_minute'],average_hour=average_hour,
         production_status=metrics['no_count_status'],camera_connected=bool(camera_connected),projections=projections,
         hours=hours,days=days,weeks=weeks)

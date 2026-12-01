@@ -32,7 +32,7 @@ class Source:
   self.last_read_neural_output=((cx-bw/2,cy-bw*.35,cx+bw/2,cy+bw*.35),0 if self.index%5 in [0,1,3] else 1)
   self.index+=1;return True,np.zeros((360,640,3),np.uint8),self.index
  def release(self):pass
-m.OakSource=Source;m.oak_in_operating_hours=lambda:True;m.log_count=lambda *a:counts.append(a)
+m.OakSource=Source;m.oak_in_operating_hours=lambda:True;m.log_count=lambda *a,**kw:counts.append(a)
 with tempfile.TemporaryDirectory() as tmp:
  m.DATA=Path(tmp);worker=m.CounterWorker('oak','','Bottom to Top',.35,.5)
  worker.belt_assist=BeltWidthAssist(BeltSettings(observe_only=True));worker.status.connect(statuses.append);worker.run()
