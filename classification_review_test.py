@@ -5,6 +5,17 @@ from belt_width_assist import BeltSettings,BeltWidthAssist
 from classification_review import ReviewStore,comparison,summary
 
 class ReviewTests(unittest.TestCase):
+    def test_unmeasured_passenger_default(self):
+        from belt_width_assist import BeltWidthAssist
+        a=BeltWidthAssist()
+        p=comparison(a,99,10,'4x4',.9,'4x4','compare',{'width_mm':1180})
+        self.assertEqual(p['size_candidate'],'passenger')
+        self.assertIsNone(p['diameter_mm'])
+        self.assertTrue(p['size_passenger_default'])
+        self.assertEqual(p['original_class'],'4x4')
+        self.assertEqual(p['final_class'],'4x4')
+        self.assertTrue(p['size_disagreement'])
+
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name);self.store=ReviewStore(self.root/'review')
     def tearDown(self):self.store.close();self.temp.cleanup()
