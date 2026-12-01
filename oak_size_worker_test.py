@@ -11,7 +11,7 @@ class Reply:
  def getLayerFp16(self,name):return self.logits
 class Queues:
  def __init__(self,kind):self.items=[];self.kind=kind
- def trySend(self,p):
+ def send(self,p):
   if self.kind is not None:
    a=[-4.,-4.,-4.];a[self.kind]=4.;self.items.append(Reply(p.getSequenceNum(),a))
   return True

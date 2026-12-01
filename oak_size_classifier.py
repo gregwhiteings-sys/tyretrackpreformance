@@ -72,13 +72,13 @@ class Client:
         while len(self.states)>256:self.states.popitem(last=False)
         if self.pending is not None or state['attempts']>=3 or len(state['probs'])>=2 or self.clock()-state['last']<.25:return False
         left,right=edges(cy,w,h)
+        if not (np.isfinite(left) and np.isfinite(right) and 0<=left<right<=w):return False
         data=prepare(frame,box,right-left)
         packet=self.dai.ImgFrame();packet.setType(self.dai.ImgFrame.Type.RGB888p);packet.setWidth(224);packet.setHeight(224)
         self.sequence+=1;packet.setSequenceNum(self.sequence);packet.setData(data)
-        try:sent=self.send.trySend(packet)
+        try:self.send.send(packet)
         except Exception as exc:
             self.error='Classifier submission failed; Passenger fallback: '+str(exc);return False
-        if not sent:return False
         self.pending=(self.sequence,ident,self.clock());state['attempts']+=1;state['last']=self.clock();return True
     def decision(self,ident):
         self.poll();state=self.states.get(ident)

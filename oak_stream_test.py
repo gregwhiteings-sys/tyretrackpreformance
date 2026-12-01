@@ -20,7 +20,7 @@ class Packet:
 class Q:
  def __init__(self,items):self.items=list(items)
  def tryGet(self):return self.items.pop(0) if self.items else None
- def trySend(self,packet):return False
+ def send(self,packet):pass
 class Device:
  def __init__(self,*args):
   self.queues={'size_classifier_out':Q([]),'recording':Q([]),'live':Q([Packet(23)]),'rgb':Q([Packet(9),Packet(10)]),

@@ -1793,7 +1793,7 @@ class CounterWorker(QThread):
             seconds_limit=8 if self.oak_size_model is not None else 5
             if not (ready or force or self.processing_frame-item['frame']>=frame_limit or time.monotonic()-item['mono']>=seconds_limit):continue
             if not ready:
-                decision['fallback_reason']='No reliable measurement before '+('shutdown/recovery' if force else str(frame_limit)+'-frame / '+str(seconds_limit)+'-second deadline')
+                decision['fallback_reason']=(decision.get('fallback_reason','')+'; ' if decision.get('fallback_reason') else '')+'No reliable classification before '+('shutdown/recovery' if force else str(frame_limit)+'-frame / '+str(seconds_limit)+'-second deadline')
             kind=decision['final_class']
             log_count(item['source'],ident,item['confidence'],kind,0.0,counted_at=item['stamp'])
             # A successful production commit must never be retried if review I/O fails.

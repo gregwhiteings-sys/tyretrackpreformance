@@ -5,6 +5,7 @@ import numpy as np
 import depthai as dai
 from oak_size_classifier import Client,prepare,validate,NAMES
 from oak_rvc2 import build_pipeline
+assert hasattr(dai.DataInputQueue,'send'), 'Use the real DepthAI v2 input-queue API'
 ROOT=Path(__file__).resolve().parent
 validate(dai,ROOT/'rvc2_models/size_classifier/classifier.blob')
 p=build_pipeline(dai,ROOT/'rvc2_models',recording=True,foreign_enabled=True,size_classifier=True)
@@ -14,9 +15,9 @@ assert sum(dai.OpenVINO.Blob(str(ROOT/n)).numShaves for n in ['tyre_detector_oak
 p.serializeToJson()
 class Send:
  def __init__(self):self.items=[];self.allowed=True
- def trySend(self,p):
-  if self.allowed:self.items.append(p)
-  return self.allowed
+ def send(self,p):
+  if not self.allowed:raise RuntimeError('Device disconnected')
+  self.items.append(p)
 class Receive:
  def __init__(self):self.items=[]
  def tryGet(self):return self.items.pop(0) if self.items else None
