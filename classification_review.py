@@ -15,9 +15,13 @@ def safe_csv(value):
 def comparison(assist,track,frame,visual,score,final,mode,settings):
     evidence=assist.evidence(track,frame)
     proposed,_,changed=assist.resolve(track,frame,visual,score,ignore_observe=True)
-    return dict(original_class=visual,visual_vote=score,size_candidate=evidence['candidate'] if evidence else None,
+    # No reliable measurement defaults to passenger; measured borderline retains visual.
+    size_class=('passenger' if evidence is None else evidence['candidate'] or
+        (visual if visual in ('passenger','4x4','truck') else 'passenger'))
+    return dict(original_class=visual,visual_vote=score,size_candidate=size_class,
+        size_passenger_default=evidence is None,size_policy='belt_1180_passenger_fallback_v1',
         diameter_mm=evidence['diameter_mm'] if evidence else None,assisted_class=proposed,
-        disagreement=changed,size_disagreement=bool(evidence and evidence['candidate'] and evidence['candidate']!=visual),final_class=final,mode=mode,calibration=settings,
+        disagreement=changed,size_disagreement=size_class!=visual,final_class=final,mode=mode,calibration=settings,
         evidence_observations=evidence['observations'] if evidence else 0)
 
 class ReviewStore:
@@ -93,7 +97,7 @@ class ReviewStore:
             target=folder/(day+'_summary.csv');temp=target.with_suffix('.'+uuid.uuid4().hex+'.tmp')
             with temp.open('w',newline='',encoding='utf-8-sig') as f:
                 w=csv.writer(f);w.writerow(['Method','Passenger','SUV/4x4','Truck','Unclassified','Total'])
-                for name,key in [('Original OAK visual','original_counts'),('Size-assisted proposal (includes visual fallback)','assisted_counts'),('Size-only candidates; uncertain/unmeasured separate','size_only_counts')]:
+                for name,key in [('Original OAK visual','original_counts'),('Size-assisted proposal (includes visual fallback)','assisted_counts'),('Belt size; unmeasured defaults to passenger','size_only_counts')]:
                     c=data[key];w.writerow([name,c.get('passenger',0),c.get('4x4',0),c.get('truck',0),c.get('unknown',0)+c.get('uncertain_or_unmeasured',0),sum(c.values())])
                 w.writerow(['Usable size estimates',data['measured']]);w.writerow(['No size estimate',data['tyres']-data['measured']]);w.writerow(['Disagreements',data['disagreements']]);w.writerow(['Human-marked foreign false alerts',data['false_alerts']]);w.writerow(['Confirmed missed-tyre adjustments (separate ledger)',data.get('confirmed_missed',0)])
             temp.replace(target);self.dirty.discard(day)
