@@ -33,10 +33,20 @@ with DatabaseTemporaryDirectory() as folder:
  assert r['total']==5 and r['weight']['total_kg']==85 and r['weight']['total_epu']==10
  assert r['weight']['weights']=={'passenger':24,'4x4':16,'truck':45}
  assert r['weight']['unknown']==0 and sum(s['count'] for s in r['slots'])==5
+ from management_reports import class_summary_rows
+ summary=class_summary_rows(r)
+ assert summary[1]==['Passenger','3','60.0%','0.024','28.2%']
+ assert summary[2]==['SUV / 4x4','1','20.0%','0.016','18.8%']
+ assert summary[3]==['Truck','1','20.0%','0.045','52.9%']
+ assert summary[-1]==['TOTAL','5','100.0%','0.085','100.0%']
+ empty=class_summary_rows({'types':{}})
+ assert empty[-1]==['TOTAL','0','0.0%','0.000','0.0%']
+ assert class_summary_rows({'types':{'unknown':2}})[1][1]=='2'
  assert r['previous_total']==4 and r['delta_percent']==25
  assert len(r['alarms'])==1 and r['unreadable_incidents']==1 and len(r['recordings'])==1
  assert r['supervisors'][0]['status']=='AWAITING RESPONSE'
  assert len(PdfReader(paths['pdf']).pages)>=2
+ assert 'Recorded tyres and estimated tonnage by class' in PdfReader(paths['pdf']).pages[0].extract_text()
  assert 'Production activity timeline' in ''.join(p.extract_text() for p in PdfReader(paths['pdf']).pages)
  text=''.join(p.extract_text() for p in PdfReader(paths['pdf']).pages)
  assert 'MONTHLY PROJECTIONS' in text and 'PROJECTED OCTOBER 2026' in text
@@ -57,6 +67,10 @@ with DatabaseTemporaryDirectory() as folder:
  settings=('sender@example.org','TEST_ONLY','manager@example.org')
  email=make_email(settings,r,paths)
  assert all(x in email.get_body(preferencelist=('html',)).get_content() for x in ('PROJECTED TODAY','PROJECTED THIS WEEK','PROJECTED OCTOBER 2026'))
+ assert 'Passenger | 3 | 60.0% | 0.024 | 28.2%' in email.get_body(preferencelist=('plain',)).get_content()
+ assert 'Recorded tyres and estimated tonnage by class' in email.get_body(preferencelist=('html',)).get_content()
+ assert sum(int(x['tyres']) for x in rows if x['record_type']=='CLASS_SUMMARY')==r['total']
+ assert sum(float(x['estimated_kg']) for x in rows if x['record_type']=='CLASS_SUMMARY')==85
  assert 'PROJECTED OCTOBER 2026' in email.get_body(preferencelist=('plain',)).get_content()
  assert email.get_body(preferencelist=('html',)) is not None
  assert any(p.get('Content-ID')=='<weight_mix>' and p.get_payload(decode=True).startswith(b'\x89PNG') for p in email.walk())

@@ -158,6 +158,36 @@ def commentary(r):
     from machine_hours import running_hours_text
     return text+' '+running_hours_text(r.get('running_hours'))
 
+CLASS_WEIGHT_NOTE = ('Estimated weights, not weighbridge measurements: passenger 8 kg; '
+    'SUV / 4x4 16 kg; truck 45 kg per tyre. Unclassified source records use the passenger default. '
+    'Automatic overlap +1 additions are already included using the passenger default; '
+    'separate reviewed missed adjustments are shown separately. Classifications require verification.')
+
+def class_summary_rows(r):
+    """Use stored class events, never infer classes backwards from estimated weight."""
+    values=totals(r['types'],default_passenger=True)
+    rows=[['Tyre class','Tyres','% of tyres','Est. tonnes','% of weight']]
+    for key,label in zip(KINDS[:3],LABELS[:3]):
+        count=values['counts'][key];kg=values['weights'][key]
+        rows.append([label,f'{count:,}',f"{100*count/values['total_count'] if values['total_count'] else 0:.1f}%",
+            f'{kg/1000:,.3f}',f"{100*kg/values['total_kg'] if values['total_kg'] else 0:.1f}%"])
+    rows.append(['TOTAL',f"{values['total_count']:,}",'100.0%' if values['total_count'] else '0.0%',
+        f"{values['total_kg']/1000:,.3f}",'100.0%' if values['total_kg'] else '0.0%'])
+    return rows
+
+def class_summary_text(r):
+    return ('RECORDED TYRES AND ESTIMATED TONNAGE BY CLASS\n'+
+        '\n'.join(' | '.join(row) for row in class_summary_rows(r))+'\n'+CLASS_WEIGHT_NOTE)
+
+def class_summary_html(r):
+    rows=class_summary_rows(r)
+    return ('<h3>Recorded tyres and estimated tonnage by class</h3>'+
+        '<table cellpadding="8" cellspacing="0" style="border-collapse:collapse;width:100%;max-width:760px">'+
+        ''.join('<tr style="background:'+('#10283c;color:white' if i==0 else '#edf5f8')+'">'+
+            ''.join('<'+('th' if i==0 else 'td')+' style="text-align:left">'+escape(cell)+
+                '</'+('th' if i==0 else 'td')+'>' for cell in row)+'</tr>' for i,row in enumerate(rows))+
+        '</table><p>'+escape(CLASS_WEIGHT_NOTE)+'</p>')
+
 def safe_csv(value):
     if isinstance(value,str) and value.lstrip().startswith(('=','+','-','@')):return "'"+value
     return value
@@ -169,6 +199,9 @@ def write_csv(r,path):
             types=types or {};v=totals(types)
             w.writerow([safe_csv(x) for x in [kind,date,start,end,count,*[types.get(k,0) for k in KINDS],v['total_kg'],v['total_epu'],details,v['total_kg']/1000,hours,rate,tonnes_rate]])
         row('PERIOD_TOTAL',r['start'][:10],r['start'],r['end'],r['total'],r['types'],'Estimated class weights; Brisbane UTC+10. '+commentary(r))
+        for key,label in zip(KINDS[:3],LABELS[:3]):
+            values=totals(r['types'],default_passenger=True)
+            row('CLASS_SUMMARY',r['start'][:10],count=values['counts'][key],types={key:values['counts'][key]},details=label+'; '+CLASS_WEIGHT_NOTE)
         running=r.get('running_hours',{})
         for item in running.get('days',[]):
             # Structured fields report the same matched period as the human-readable summary.
@@ -279,6 +312,7 @@ def write_pdf(r,path,logo=None):
     start=datetime.fromisoformat(r['start']);end=datetime.fromisoformat(r['end'])
     story=[heading(f"{start:%A %d %B %Y}" if not r['weekly'] else f"Week of {start:%d %B %Y}"),p(f"{start:%d %b %H:%M} - {end:%d %b %H:%M} Brisbane | {'FINAL' if r['complete'] else 'PROVISIONAL - shift in progress'}")]
     if r.get('demo'):story.insert(0,p('DEMONSTRATION DATA - layout preview; not site production results.'))
+    story += [heading('Recorded tyres and estimated tonnage by class'),table(class_summary_rows(r),[width*.27,width*.15,width*.18,width*.20,width*.20]),p(CLASS_WEIGHT_NOTE)]
     from monthly_forecast import report_text
     projection_text=report_text(r)
     story += [heading('DAILY / WEEKLY / MONTHLY PROJECTIONS'), Paragraph(escape(projection_text).replace('\n','<br/>'),ParagraphStyle(name='Projection',parent=styles['BriefHeading'],fontSize=15,leading=20)),Spacer(1,8)]
@@ -359,6 +393,8 @@ def make_email(settings,r,paths,snapshot=None):
     msg['Subject']=f"TYRECYCLE / OZCOM | {'Weekly' if r['weekly'] else 'Daily'} production | {r['start'][:10]} | {r['total']:,} tyres"
     msg.set_content('TYRECYCLE / OZCOM - TYRETRACK\n\n'+commentary(r)+f"\n\nEstimated weight: {r['weight']['total_kg']:,} kg / {r['weight']['total_kg']/1000:,.3f} tonnes\nEPU: {r['weight']['total_epu']:,}\nScheduled-window average: {r['average_hour']:.1f} tyres/hour\n\nOpen the attached PDF for charts, operational review and timestamped foreign-alert snapshots, or the CSV in Excel.\nWeights are classification estimates. Times are Brisbane UTC+10.")
     html=f'<html><body style="font-family:Arial;color:#10283c"><h1 style="color:#008b85">TYRECYCLE / OZCOM</h1><h2>{"Weekly" if r["weekly"] else "Daily"} production briefing</h2><p>{escape(commentary(r))}</p><table cellpadding="14" style="background:#edf5f8"><tr><td><b>{r["total"]:,}</b><br>TYRES</td><td><b>{r["weight"]["total_kg"]:,} kg / {r["weight"]["total_kg"]/1000:,.3f} t</b><br>ESTIMATED WEIGHT</td><td><b>{r["weight"]["total_epu"]:,}</b><br>EPU</td></tr></table><p><b>Attached:</b> PDF charts, management review and timestamped foreign-alert snapshots; CSV for Excel.</p><p>Brisbane UTC+10. Weights are class-based estimates.</p></body></html>'
+    msg.set_content(msg.get_content()+'\n\n'+class_summary_text(r))
+    html=html.replace('<p><b>Attached:</b>',class_summary_html(r)+'<p><b>Attached:</b>')
     adjustment_text=('Reviewed total unavailable: adjustment records could not be read.' if r.get('adjustment_error') else f"Original recorded count {r['total']:,} + confirmed missed {r.get('confirmed_missed',0):,} = reviewed total {r.get('reviewed_total',r['total']):,}. See PDF for reviewer and reason.")
     msg.set_content(msg.get_content()+'\n'+adjustment_text)
     html=html.replace('</body>','<p>'+escape(adjustment_text)+'</p></body>')
