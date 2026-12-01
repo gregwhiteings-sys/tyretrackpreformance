@@ -67,9 +67,10 @@ class Client:
             xx1,yy1,xx2,yy2=map(float,b);intersection=max(0,min(x2,xx2)-max(x1,xx1))*max(0,min(y2,yy2)-max(y1,yy1))
             if intersection/min(area,max(1,(xx2-xx1)*(yy2-yy1)))>.06:return False
         state=self.states.setdefault(ident,dict(probs=[],attempts=0,last=-1e9,first=self.clock()))
+        if 'frozen' in state:return False
         self.states.move_to_end(ident)
         while len(self.states)>256:self.states.popitem(last=False)
-        if self.pending is not None or state['attempts']>=3 or self.clock()-state['last']<.25:return False
+        if self.pending is not None or state['attempts']>=3 or len(state['probs'])>=2 or self.clock()-state['last']<.25:return False
         left,right=edges(cy,w,h)
         data=prepare(frame,box,right-left)
         packet=self.dai.ImgFrame();packet.setType(self.dai.ImgFrame.Type.RGB888p);packet.setWidth(224);packet.setHeight(224)
@@ -80,7 +81,9 @@ class Client:
         if not sent:return False
         self.pending=(self.sequence,ident,self.clock());state['attempts']+=1;state['last']=self.clock();return True
     def decision(self,ident):
-        self.poll();state=self.states.get(ident);p=np.mean(state['probs'],axis=0) if state and state['probs'] else None
+        self.poll();state=self.states.get(ident)
+        if state and 'frozen' in state:return dict(state['frozen'])
+        p=np.mean(state['probs'],axis=0) if state and state['probs'] else None
         ready=bool(p is not None and len(state['probs'])>=2 and float(p.max())>=.60)
         kind=NAMES[int(p.argmax())] if ready else 'passenger'
         return dict(final_class=kind,size_candidate=kind,assisted_class=kind,classifier_ready=ready,
@@ -89,5 +92,10 @@ class Client:
             evidence_observations=len(state['probs']) if state else 0,size_policy=POLICY,
             classification_is_estimate=True,diameter_mm=None,
             fallback_reason='' if ready else self.error or 'No two confident isolated OAK classifications before deadline')
+    def freeze(self,ident,decision):
+        state=self.states.setdefault(ident,dict(probs=[],attempts=0,last=-1e9,first=self.clock()))
+        state['frozen']=dict(decision)
+        if self.pending is not None and self.pending[1]==ident:self.pending=None
+        while len(self.states)>256:self.states.popitem(last=False)
     def forget(self,ident):self.states.pop(ident,None)
     def reset(self):self.states.clear();self.pending=None

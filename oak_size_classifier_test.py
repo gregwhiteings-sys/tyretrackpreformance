@@ -35,14 +35,20 @@ assert c.decision(42)['final_class']=='passenger', 'single reply must not commit
 clock[0]=.3;assert c.observe(42,frame,box,[(42,box)],edges,True)
 recv.items=[Packet(2,[0,8,0])];c.poll();assert c.decision(42)['final_class']=='standard_suv'
 assert c.decision(43)['final_class']=='passenger','never attach result to another track'
-clock[0]=.6;assert c.observe(42,frame,box,[(42,box)],edges,True)
-recv.items=[Packet(3,[0,float('nan'),0])];c.poll();assert 'Invalid' in c.error
-assert not c.observe(42,frame,box,[(42,box)],edges,True),'three-attempt cap'
+clock[0]=.6;assert not c.observe(42,frame,box,[(42,box)],edges,True),'two results freeze further requests'
+# Malformed replies consume an attempt but never a vote; retries stay capped at three.
+for attempt in range(3):
+ clock[0]+=.3;assert c.observe(99,frame,box,[(99,box)],edges,True)
+ seq=c.sequence;recv.items=[Packet(seq,[0,float('nan'),0])];c.poll();assert 'Invalid' in c.error
+clock[0]+=.3;assert not c.observe(99,frame,box,[(99,box)],edges,True),'three-attempt cap'
 assert not c.observe(55,frame,box,[(55,box),(56,box)],edges,True),'reject overlap'
 assert not c.observe(55,frame,box,[(55,box)],edges,False)
-clock[0]=1.;assert c.observe(55,frame,box,[(55,box)],edges,True)
-clock[0]=3.;assert c.decision(55)['final_class']=='passenger';assert c.pending is None
-recv.items=[Packet(4,[0,0,9])];assert c.decision(55)['final_class']=='passenger','late reply must not resurrect timeout'
+clock[0]+=.3;assert c.observe(55,frame,box,[(55,box)],edges,True)
+clock[0]+=2.;assert c.decision(55)['final_class']=='passenger';assert c.pending is None
+recv.items=[Packet(c.sequence,[0,0,9])];assert c.decision(55)['final_class']=='passenger','late reply must not resurrect timeout'
+c.freeze(55,c.decision(55));clock[0]+=.3
+assert not c.observe(55,frame,box,[(55,box)],edges,True),'committed Passenger must stay frozen'
+assert c.decision(55)['final_class']=='passenger'
 c.reset();assert not c.states and c.pending is None
 send.allowed=False;assert not c.observe(80,frame,box,[(80,box)],edges,True);assert c.pending is None
 print('PASS real 3-NN RVC2 graph (14 SHAVEs), U8 RGB preprocessing, bounded nonblocking queue, stale/late replies, two-result votes, overlaps, timeout and Passenger fallback')

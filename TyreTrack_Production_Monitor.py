@@ -1798,6 +1798,7 @@ class CounterWorker(QThread):
             log_count(item['source'],ident,item['confidence'],kind,0.0,counted_at=item['stamp'])
             # A successful production commit must never be retried if review I/O fails.
             del self.pending_size_counts[ident]
+            if self.oak_size_model is not None:self.oak_size_model.freeze(ident,decision)
             self.session_type_counts[kind]+=1
             self.session_count+=1
             self.overlap_review.counted(ident,item['stamp'].isoformat(),kind)
@@ -2200,7 +2201,7 @@ class CounterWorker(QThread):
                                 float(confidence)
                             )
 
-                        if self.size_trial_enabled and self.oak_size_model is not None:
+                        if self.size_trial_enabled and self.oak_size_model is not None and (track_id not in self.counted_ids or track_id in self.pending_size_counts):
                             self.oak_size_model.observe(track_id,frame,box,list(zip(ids,boxes)),self.belt_assist.edges,confidence>=self.confidence)
                         if self.size_trial_enabled:
                             self.size_classifier.observe(track_id,box,list(zip(ids,boxes)),width,height,
