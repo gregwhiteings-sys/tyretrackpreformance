@@ -138,7 +138,7 @@ class ReviewStore:
     def adjust_overlap(self,key,quantity,tyre_type,reviewer,notes,expected_revision=0):
         """Set an absolute reviewed correction. Never append a production count."""
         if type(quantity) is not int or not 0<=quantity<=20:raise ValueError('Missed quantity must be 0 to 20')
-        if tyre_type not in ('passenger','4x4','truck','unknown'):raise ValueError('Choose a tyre class')
+        if tyre_type not in ('passenger','standard_suv','heavy_4x4','4x4','truck','unknown'):raise ValueError('Choose a tyre class')
         reviewer=reviewer.strip();notes=notes.strip()
         if not reviewer or not notes:raise ValueError('Reviewer name and evidence/reason are required')
         if len(reviewer)>80 or len(notes)>1000:raise ValueError('Use a reviewer name up to 80 characters and a reason up to 1000 characters')

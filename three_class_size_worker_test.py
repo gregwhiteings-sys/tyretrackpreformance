@@ -44,7 +44,8 @@ real_log_count=m.log_count
 def log_count(*a,**k):
  counts.append(a);real_log_count(*a,**k)
 m.log_count=log_count
-for mm,expected in [(632,'passenger'),(724,'standard_suv'),(776,'heavy_4x4'),(None,'passenger')]:
+for mm,expected,early in [(632,'passenger',False),(724,'standard_suv',False),(776,'heavy_4x4',False),(None,'passenger',False),(632,'passenger',True)]:
+ ys=[286,280,276] if early else list(range(310,110,-4))
  with DatabaseTemporaryDirectory() as tmp:
   m.DATA=Path(tmp);m.DB=m.DATA/'counts.db';m.init_db();m.set_state('three_class_size_trial','1')
   counts.clear();statuses.clear()
@@ -57,7 +58,7 @@ for mm,expected in [(632,'passenger'),(724,'standard_suv'),(776,'heavy_4x4'),(No
   assert counts[0][4]==0., 'Size trial must not claim calibrated class confidence'
   rows=worker.audit.rows();assert len(rows)==1,rows
   p=rows[0]['payload'];assert p['original_class']=='passenger' and p['final_class']==expected
-  assert p['size_passenger_default']==(mm is None)
+  assert p['size_passenger_default']==(mm is None or early)
   assert p['size_policy']=='belt-size-three-class-680-760-v1'
   assert not list(m.DATA.rglob('*.jpg'))
   import sqlite3

@@ -1776,9 +1776,9 @@ class CounterWorker(QThread):
         for ident,item in list(self.pending_size_counts.items()):
             decision=self.size_classifier.decision(ident,self.processing_frame)
             ready=decision['diameter_mm'] is not None
-            if not (ready or force or self.processing_frame-item['frame']>=30):continue
+            if not (ready or force or self.processing_frame-item['frame']>=30 or time.monotonic()-item['mono']>=5):continue
             if not ready:
-                decision['fallback_reason']='No reliable measurement before '+('shutdown/recovery' if force else '30-frame deadline')
+                decision['fallback_reason']='No reliable measurement before '+('shutdown/recovery' if force else '30-frame / 5-second deadline')
             kind=decision['final_class']
             log_count(item['source'],ident,item['confidence'],kind,0.0,counted_at=item['stamp'])
             # A successful production commit must never be retried if review I/O fails.
@@ -2008,6 +2008,7 @@ class CounterWorker(QThread):
                     capture.submit(payload,image)
             self.overlap_review.on_evidence=training_evidence
             while self.running:
+                self.finish_size_counts()
                 # Camera remains connected outside production hours. Only the count gate changes.
                 if self.pause_day is not None and self.pause_day != brisbane_now().date():
                     self.operator_paused = False
@@ -2266,7 +2267,7 @@ class CounterWorker(QThread):
                                 if self.size_trial_enabled:
                                     self.pending_size_counts[track_id]=dict(source=source_name,confidence=float(confidence),
                                         original=tyre_type,vote=class_conf,stamp=count_stamp,frame=self.processing_frame,
-                                        sequence=frame_sequence,recording=getattr(source,'recording_path',None))
+                                        sequence=frame_sequence,recording=getattr(source,'recording_path',None),mono=time.monotonic())
                                 else:
                                     log_count(source_name, track_id, confidence, tyre_type, class_conf)
                                     self.session_type_counts[tyre_type] += 1
