@@ -67,8 +67,8 @@ def open_review(parent,store,today,scope_default="production",kind_default=None)
         if value[0]=='error':notice.setText('Review operation failed: '+value[1]);return
         if value[0]=='rows':
             _,rows,s,total=value;state['rows']=rows;table.setRowCount(len(rows))
-            counts=lambda c:f"Passenger {c.get('passenger',0)}, SUV/4x4 {c.get('4x4',0)}, unclassified {c.get('unknown',0)}"
-            stats.setText(f"Date totals: tyres {s['tyres']} · measured {s['measured']} · disagreements {s['disagreements']} · foreign alerts {s['foreign']} · human-marked false alerts {s['false_alerts']} · unreviewed {s['unreviewed']}. Showing latest {len(rows)} of {total} matching records. Original: {counts(s['original_counts'])} · Size-assisted proposal: {counts(s['assisted_counts'])}. Agreement is not accuracy.")
+            counts=lambda c:f"Passenger {c.get('passenger',0)}, Standard SUV {c.get('standard_suv',0)}, Heavy 4x4 {c.get('heavy_4x4',0)}, Legacy SUV/4x4 {c.get('4x4',0)}, unclassified {c.get('unknown',0)}"
+            stats.setText(f"Date totals: tyres {s['tyres']} · measured {s['measured']} · disagreements {s['disagreements']} · foreign alerts {s['foreign']} · human-marked false alerts {s['false_alerts']} · unreviewed {s['unreviewed']}. Showing latest {len(rows)} of {total} matching records. Original: {counts(s['original_counts'])} · Size / production proposal: {counts(s['assisted_counts'])}. Agreement is not accuracy.")
             for i,r in enumerate(rows):
                 p=r['payload'];mm=p.get('diameter_mm');values=[r['stamp'],r['kind'],p.get('original_class',p.get('predicted_class','Suspected overlap' if r['kind']=='overlap' else '')),f'{mm:.0f}' if mm is not None else 'Not measurable',p.get('size_candidate') or 'Uncertain',p.get('assisted_class',''),(str(p.get('counted_tracks',0))+' / '+str(p.get('observed_tracks',0))+' tracked' if r['kind']=='overlap' else p.get('final_class','')),r['status'],r['reason']]
                 for j,v in enumerate(values):table.setItem(i,j,QTableWidgetItem(str(v)))
@@ -81,7 +81,7 @@ def open_review(parent,store,today,scope_default="production",kind_default=None)
         allowed=bool(r and r['kind']=='overlap' and r['scope']=='production' and not r['payload'].get('automatic_correction'))
         for widget in (missed,adjustment_class,reviewer,adjustment_save):widget.setEnabled(allowed)
         if not r:return
-        options=[('Not reviewed','unreviewed'),('Passenger','passenger'),('SUV / 4x4','4x4'),('Truck','truck'),('Unsure','unsure')] if r['kind']=='tyre' else [('Not reviewed','unreviewed'),('Confirmed foreign object','confirmed_foreign'),('False alert','false_alert'),('Unsure','unsure')]
+        options=[('Not reviewed','unreviewed'),('Passenger','passenger'),('Standard SUV','standard_suv'),('Heavy 4x4 / light truck','heavy_4x4'),('Legacy combined SUV / 4x4','4x4'),('Full-size truck (legacy)','truck'),('Unsure','unsure')] if r['kind']=='tyre' else [('Not reviewed','unreviewed'),('Confirmed foreign object','confirmed_foreign'),('False alert','false_alert'),('Unsure','unsure')]
         if r['kind']=='overlap':options=[('Not reviewed','unreviewed'),('Confirmed overlap','confirmed_overlap'),('Not an overlap','not_overlap'),('Unsure','unsure')]
         for title,val in options:status.addItem(title,val)
         status.setCurrentIndex(max(0,status.findData(r['status'])));reason.setCurrentIndex(max(0,reason.findData(r['reason'])));notes.setText(r['notes'])

@@ -66,7 +66,7 @@ try:
 
     r = namespace['production_report_counts'](at(12, 5), at(12, 6))
     check('05:00–06:00 hourly count is 3', r['hourly'] == 3)
-    check('Hourly classes reconcile 1+1+1=3', r['hourly_types'] == {'passenger': 1, '4x4': 1, 'unknown': 1})
+    check('Hourly classes reconcile 1+1+1=3', {k:v for k,v in r['hourly_types'].items() if v} == {'passenger': 1, '4x4': 1, 'unknown': 1})
     check('Video source excluded', r['daily'] == 3)
     check('Previous day excluded from daily', r['daily'] == 3)
     check('All-time includes only OAK records', r['all_time'] == 8)

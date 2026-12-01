@@ -40,7 +40,7 @@ class Source:
  def release(self):pass
 m.OakSource=Source;m.oak_in_operating_hours=lambda:True;m.log_count=lambda *a:counts.append(a)
 with DatabaseTemporaryDirectory() as tmp:
- m.DATA=Path(tmp);m.DB=m.DATA/'counts.db';m.init_db();m.set_state('candidate_observe_enabled','1')
+ m.DATA=Path(tmp);m.DB=m.DATA/'counts.db';m.init_db();m.set_state('candidate_observe_enabled','1');m.set_state('three_class_size_trial','0')
  import hashlib
  original_db=hashlib.sha256(m.DB.read_bytes()).hexdigest()
  worker=m.CounterWorker('oak','','Bottom to Top',.35,.5)

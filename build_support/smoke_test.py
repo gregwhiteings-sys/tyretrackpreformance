@@ -23,6 +23,10 @@ def run(app_module, output):
             if getattr(sys,'frozen',False):
                 assert not Path(app_module.resource_path('candidate_classifier/best.onnx')).exists()
             print("SMOKE: generating isolated PDF/CSV with bundled fonts",flush=True)
+            from three_class_size import classify_diameter
+            assert [classify_diameter(mm) for mm in (632,724,776,None)]==['passenger','standard_suv','heavy_4x4','passenger']
+            from tyre_weight import totals
+            assert totals({'standard_suv':1})['total_epu']==1.5
             from management_reports import smoke_report
             smoke_report()
             print("SMOKE: initializing Qt offscreen", flush=True)

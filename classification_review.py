@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 from datetime import datetime,timezone
 
-STATUSES={'overlap':{'unreviewed','confirmed_overlap','not_overlap','unsure'},'tyre':{'unreviewed','passenger','4x4','truck','unsure'},
+STATUSES={'overlap':{'unreviewed','confirmed_overlap','not_overlap','unsure'},'tyre':{'unreviewed','passenger','standard_suv','heavy_4x4','4x4','truck','unsure'},
           'foreign':{'unreviewed','confirmed_foreign','false_alert','unsure'}}
 REASONS={'normal_tyre','belt_join','shadow','other',''}
 
@@ -96,9 +96,9 @@ class ReviewStore:
             temp.write_text(json.dumps(data,indent=2));temp.replace(target)
             target=folder/(day+'_summary.csv');temp=target.with_suffix('.'+uuid.uuid4().hex+'.tmp')
             with temp.open('w',newline='',encoding='utf-8-sig') as f:
-                w=csv.writer(f);w.writerow(['Method','Passenger','SUV/4x4','Truck','Unclassified','Total'])
+                w=csv.writer(f);w.writerow(['Method','Passenger','Legacy SUV/4x4','Legacy truck','Unclassified','Total','Standard SUV','Heavy 4x4'])
                 for name,key in [('Original OAK visual','original_counts'),('Size-assisted proposal (includes visual fallback)','assisted_counts'),('Belt size; unmeasured defaults to passenger','size_only_counts')]:
-                    c=data[key];w.writerow([name,c.get('passenger',0),c.get('4x4',0),c.get('truck',0),c.get('unknown',0)+c.get('uncertain_or_unmeasured',0),sum(c.values())])
+                    c=data[key];w.writerow([name,c.get('passenger',0),c.get('4x4',0),c.get('truck',0),c.get('unknown',0)+c.get('uncertain_or_unmeasured',0),sum(c.values()),c.get('standard_suv',0),c.get('heavy_4x4',0)])
                 w.writerow(['Usable size estimates',data['measured']]);w.writerow(['No size estimate',data['tyres']-data['measured']]);w.writerow(['Disagreements',data['disagreements']]);w.writerow(['Human-marked foreign false alerts',data['false_alerts']]);w.writerow(['Confirmed missed-tyre adjustments (separate ledger)',data.get('confirmed_missed',0)])
             temp.replace(target);self.dirty.discard(day)
 
@@ -170,7 +170,7 @@ class ReviewStore:
     def export(self,target,day=None,kind=None,scope='production'):
         # Explicitly reviewed cases only; unreviewed/unsure are never negative labels.
         rows=self.rows(day,kind,scope,limit=1000000)
-        fields=['id','stamp','kind','scope','status','reason','notes','original_class','size_candidate','diameter_mm','assisted_class','final_class','predicted_class','confidence','disagreement','recording_reference','frame_sequence','track_ids','counted_track_ids','not_counted_track_ids','association_status','termination_reason','confirmed_missed','adjustment_class','adjustment_reviewer','adjustment_reason','adjustment_revision','automatic_correction','added_tyres','assumed_tyres','model_sha256','snapshot']
+        fields=['id','stamp','kind','scope','status','reason','notes','original_class','size_candidate','diameter_mm','assisted_class','final_class','predicted_class','confidence','disagreement','recording_reference','frame_sequence','track_ids','counted_track_ids','not_counted_track_ids','association_status','termination_reason','confirmed_missed','adjustment_class','adjustment_reviewer','adjustment_reason','adjustment_revision','automatic_correction','added_tyres','assumed_tyres','model_sha256','snapshot','size_policy','size_passenger_default','fallback_reason','belt_fraction','boundary_distance_mm']
         target=Path(target)
         if target.suffix.lower()=='.csv':
             with target.open('w',newline='',encoding='utf-8-sig') as f:

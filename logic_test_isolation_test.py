@@ -11,7 +11,7 @@ assert all(ok for _,ok in simulation_checks())
 ys=list(range(260,95,-5))
 for production_enabled in (False,True):
  logged=[];statuses=[]
- m.log_count=lambda *args:logged.append(args)
+ m.log_count=lambda *args,**kw:logged.append(args)
  m.oak_in_operating_hours=lambda:production_enabled
  class SimulatedOak:
   def __init__(self,*args,**kwargs):self.index=0;self.last_read_frame_at=time.monotonic()

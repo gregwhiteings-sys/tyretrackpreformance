@@ -13,6 +13,7 @@ problems=[]
 reporting=json.loads((ROOT/'reporting_changes.json').read_text())
 audited=dict(reporting['functions'])
 audited.update(json.loads((ROOT/'dashboard_performance_changes.json').read_text())['functions'])
+audited.update(json.loads((ROOT/'three_class_count_changes.json').read_text())['functions'])
 for name,change in audited.items():
  current=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name==name)
  expected=ast.parse(change['new']).body[0]

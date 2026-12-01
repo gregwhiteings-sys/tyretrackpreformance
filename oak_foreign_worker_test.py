@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import QApplication
 import TyreTrack_Production_Monitor as m
 m.Main._confirm_admin_pin=lambda self,action:True
 qt=QApplication.instance() or QApplication([])
-m.log_count=lambda *args:None;m.oak_in_operating_hours=lambda:True
+m.log_count=lambda *args,**kw:None;m.oak_in_operating_hours=lambda:True
 m.YOLO=lambda *args,**kwargs:(_ for _ in ()).throw(AssertionError('OAK path must not instantiate CPU YOLO'))
 def raw(kind):
  if kind=='tyre':return np.zeros(18144,np.float32)
