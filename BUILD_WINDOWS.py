@@ -93,7 +93,7 @@ def main():
     shutil.copy2(ROOT/'RUN_OAK_HARDWARE_TEST.bat',BUNDLE/'RUN_OAK_HARDWARE_TEST.bat')
     shutil.copy2(ROOT/'EXPERIMENT_START_HERE.txt',BUNDLE/'START_HERE.txt')
     shutil.copy2(ROOT/'SOUND_CREDIT.txt',BUNDLE/'SOUND_CREDIT.txt')
-    for name in ['INSTALL_AUTOSTART.bat','REMOVE_AUTOSTART.bat','startup_shortcut.ps1','FULL_CHECK_REPORT.txt','RUN_SAFE_PREVIEW.bat','STREAM_RECOVERY_README.txt','MANAGEMENT_REPORTS_README.txt','COMPARISON_AND_FALSE_ALERT_REVIEW_README.txt','OVERLAP_REVIEW_START_HERE.txt']:
+    for name in ['INSTALL_AUTOSTART.bat','REMOVE_AUTOSTART.bat','startup_shortcut.ps1','FULL_CHECK_REPORT.txt','RUN_SAFE_PREVIEW.bat','STREAM_RECOVERY_README.txt','MANAGEMENT_REPORTS_README.txt','COMPARISON_AND_FALSE_ALERT_REVIEW_README.txt','OVERLAP_REVIEW_START_HERE.txt','THREE_CLASS_SIZE_TRIAL.md']:
         shutil.copy2(ROOT/name,BUNDLE/name)
     shutil.copy2(LOGS/'installed-versions.txt',BUNDLE/'BUILD_VERSIONS.txt')
     prerequisites=BUNDLE/'prerequisites';prerequisites.mkdir(exist_ok=True)
