@@ -2290,7 +2290,7 @@ class CounterWorker(QThread):
                                 label += " TRIAL"
                             if size_changed:
                                 label += " assisted"
-                        if self.show_tyre_labels:
+                        if self.show_tyre_labels and self.source_kind != "oak":
                             cv2.putText(
                                 frame,
                                 label,
