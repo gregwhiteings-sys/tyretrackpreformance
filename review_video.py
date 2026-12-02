@@ -31,6 +31,8 @@ class FiveMinuteReviewRecorder:
         self.state = "recording"
         self.error = None
         self.frames_written = 0
+        self.source_frames_queued = 0
+        self.late_source_frames = 0
         self.dropped_frames = 0
         self.last_summary = {}
         self._thread = threading.Thread(target=self._write_loop, name="TyreTrack five-minute review writer", daemon=True)
@@ -51,7 +53,8 @@ class FiveMinuteReviewRecorder:
             self.stop()
             return False
         try:
-            self._queue.put_nowait((frame.copy(), dict(summary)))
+            self._queue.put_nowait((frame.copy(), dict(summary), time.monotonic()))
+            self.source_frames_queued += 1
             return True
         except queue.Full:
             with self._lock:
@@ -70,6 +73,8 @@ class FiveMinuteReviewRecorder:
     def _write_loop(self):
         writer = None
         width = height = 0
+        last_frame = None
+        output_index = 0
         try:
             while True:
                 if self.elapsed_seconds >= self.duration_seconds:
@@ -77,7 +82,7 @@ class FiveMinuteReviewRecorder:
                 if self._stop.is_set() and self._queue.empty():
                     break
                 try:
-                    frame, summary = self._queue.get(timeout=0.1)
+                    frame, summary, captured_at = self._queue.get(timeout=0.1)
                 except queue.Empty:
                     continue
                 if writer is None:
@@ -86,8 +91,24 @@ class FiveMinuteReviewRecorder:
                         cv2.VideoWriter_fourcc(*"mp4v"), self.fps, (width, height))
                     if not writer.isOpened():
                         raise RuntimeError("Could not open MP4 writer; check codec support and free disk space.")
-                writer.write(frame)
-                self.frames_written += 1
+                target_index = max(0, int((captured_at - self.started_monotonic) * self.fps))
+                if last_frame is None:
+                    last_frame = frame
+                    while output_index < target_index:
+                        writer.write(last_frame)
+                        output_index += 1
+                    writer.write(frame)
+                    output_index += 1
+                elif target_index < output_index:
+                    self.late_source_frames += 1
+                else:
+                    while output_index < target_index:
+                        writer.write(last_frame)
+                        output_index += 1
+                    writer.write(frame)
+                    output_index += 1
+                    last_frame = frame
+                self.frames_written = output_index
                 self.last_summary = summary
                 self._queue.task_done()
         except Exception as exc:
@@ -97,6 +118,12 @@ class FiveMinuteReviewRecorder:
             if writer is not None:
                 writer.release()
 
+        if self.error is None and writer is not None and last_frame is not None:
+            desired_frames = max(1, int(self.elapsed_seconds * self.fps))
+            while output_index < desired_frames:
+                writer.write(last_frame)
+                output_index += 1
+            self.frames_written = output_index
         ended_at = datetime.now().astimezone()
         if self.error is None and self.frames_written:
             try:
@@ -108,7 +135,9 @@ class FiveMinuteReviewRecorder:
                     "duration_seconds": round(min(self.duration_seconds, (ended_at - self.started_at).total_seconds()), 2),
                     "video_fps": self.fps,
                     "video_frames": self.frames_written,
+                    "analysed_preview_frames_queued": self.source_frames_queued,
                     "dropped_preview_frames": self.dropped_frames,
+                    "late_preview_frames": self.late_source_frames,
                     "frame_size": [width, height],
                     "final_count_snapshot": self.last_summary,
                     "purpose": "manual OAK count and class review; review overlay is diagnostic, not a production count record",
