@@ -2846,6 +2846,8 @@ class Main(QMainWindow):
         self.video_test_pending = False
         self.video_test_cancelled = False
         self.video_path = ""
+        self.review_video_recorder = None
+        self._review_last_sequence = None
         self.fullscreen_dialog = None
         self.fullscreen_video = None
         self.session = 0
@@ -2891,6 +2893,7 @@ class Main(QMainWindow):
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
         self.clock.start(1000)
+        self.clock.timeout.connect(self.refresh_review_recording_status)
         self.source_combo.hide()
         self.browse_btn.hide()
         self.file_lbl.hide()
@@ -3591,6 +3594,13 @@ class Main(QMainWindow):
         source_layout.addWidget(
             self.record_oak_checkbox
         )
+        self.review_record_btn = QPushButton("Start 5-minute count/class review recording")
+        self.review_record_btn.clicked.connect(self.toggle_review_recording)
+        source_layout.addWidget(self.review_record_btn)
+        self.review_record_status = QLabel("Manual OAK test only · records analysed frames and count/class overlays")
+        self.review_record_status.setWordWrap(True)
+        self.review_record_status.setObjectName("helper")
+        source_layout.addWidget(self.review_record_status)
         self.overlap_auto_checkbox=QCheckBox('Overlap: automatically add one missed tyre')
         self.overlap_auto_checkbox.setChecked(get_state('overlap_auto_enabled','1')=='1')
         self.overlap_auto_checkbox.setToolTip('65% confidence, three stable observations, one linked OAK count. Adds one unclassified tyre once after tracks leave. Two counts: no addition. Tests/paused/outside hours excluded. Review/reverse automatic corrections below.')
@@ -5381,6 +5391,59 @@ class Main(QMainWindow):
         self.camera2_view.setText("")
         self.camera2_view.setPixmap(pix.scaled(self.camera2_view.size(),Qt.KeepAspectRatio,Qt.FastTransformation))
 
+    def toggle_review_recording(self):
+        recorder = self.review_video_recorder
+        if recorder is not None and recorder.state == "recording":
+            recorder.stop()
+            self.refresh_review_recording_status()
+            return
+        worker = self.worker
+        if worker is None or not worker.isRunning() or worker.source_kind != "oak":
+            self.review_record_status.setText("Start the OAK camera before recording.")
+            return
+        if not getattr(worker, "manual_test", False):
+            self.review_record_status.setText("Select Manual OAK test before starting. Test counts remain separate from production.")
+            return
+        try:
+            from review_video import FiveMinuteReviewRecorder
+            self.review_video_recorder = FiveMinuteReviewRecorder(REPORTS / "video_reviews", fps=15.0, duration_seconds=300)
+            self._review_last_sequence = None
+            self.review_record_btn.setText("Stop 5-minute review recording")
+            self.review_record_status.setText("Recording analysed OAK frames with tyre IDs, classes, total and class counts. Auto-stops after 5 minutes.")
+        except Exception as exc:
+            self.review_record_status.setText("Could not start review recording: " + str(exc))
+            log("Five-minute review video start failed: " + str(exc))
+
+    def refresh_review_recording_status(self):
+        recorder = self.review_video_recorder
+        if recorder is None:
+            return
+        if recorder.state == "recording":
+            elapsed = int(recorder.elapsed_seconds)
+            self.review_record_btn.setText("Stop 5-minute review recording")
+            self.review_record_btn.setEnabled(True)
+            self.review_record_status.setText(
+                f"Recording {elapsed // 60:02d}:{elapsed % 60:02d} / 05:00 · "
+                f"{recorder.frames_written} frames · skipped {recorder.dropped_frames} busy frames"
+            )
+        elif recorder.state == "finalizing":
+            self.review_record_btn.setText("Finishing review video…")
+            self.review_record_btn.setEnabled(False)
+            self.review_record_status.setText("Finishing the MP4 and count summary.")
+        elif recorder.state == "saved":
+            self.review_record_btn.setText("Start 5-minute count/class review recording")
+            self.review_record_btn.setEnabled(True)
+            self.review_record_status.setText(
+                f"Saved {recorder.path.name} · {recorder.frames_written} frames · "
+                f"{recorder.dropped_frames} preview frames skipped · reports/video_reviews"
+            )
+        elif recorder.state == "error":
+            self.review_record_btn.setText("Start 5-minute count/class review recording")
+            self.review_record_btn.setEnabled(True)
+            self.review_record_status.setText("Review recording failed: " + str(recorder.error))
+        if recorder.state in ("saved", "error") and recorder.join(0):
+            return
+
     def display_oak_preview(self):
         now = time.monotonic()
         previous = getattr(self, "_last_preview_callback", now)
@@ -5399,9 +5462,11 @@ class Main(QMainWindow):
         detections = ()
         mode = self.overlay_mode_combo.currentText()
         matched_view = self.oak_view_combo.currentText() == "Show Boxes"
+        recorder = self.review_video_recorder
+        recording_review = recorder is not None and recorder.state == "recording"
         # AI boxes and labels stay on the exact analysed frame; live view is independent.
+        overlay = worker.latest_oak_overlay() if matched_view or recording_review else None
         if matched_view:
-            overlay = worker.latest_oak_overlay()
             if overlay is None:
                 return
             captured_at, sequence, dimensions, detections, processed_frame, result = overlay
@@ -5437,6 +5502,30 @@ class Main(QMainWindow):
                 cv2.putText(frame, label, (10,max(18,y-7)), cv2.FONT_HERSHEY_SIMPLEX,.5,(220,220,220),1)
         counts = worker.three_line
         cv2.putText(frame, f"{counts.mode.upper().replace('ZIGZAG_REVERSE','DIAGONAL 2').replace('ZIGZAG','DIAGONAL')} S:{counts.crossings[0]} M:{counts.crossings[1]} E:{counts.crossings[2]} | recovered M:{counts.recoveries[1]} E:{counts.recoveries[2]}", (8,frame.shape[0]-10), cv2.FONT_HERSHEY_SIMPLEX,.4,(255,255,255),1)
+        if recording_review and overlay is not None:
+            _, review_sequence, _, review_detections, processed_frame, _ = overlay
+            if review_sequence != self._review_last_sequence:
+                review_frame = processed_frame.copy()
+                draw_detections(review_frame, review_detections)
+                draw_line_and_total(
+                    review_frame, worker.line_ratio, worker.line_angle, worker.line_length,
+                    worker.session_count, worker.three_line.mode, worker.direction,
+                    worker.three_line.top_ratio, worker.three_line.bottom_ratio,
+                    worker.three_line.left_ratio, worker.three_line.right_ratio,
+                )
+                summary = {
+                    "elapsed_seconds": int(recorder.elapsed_seconds),
+                    "total_count": int(worker.session_count),
+                    "classes": {str(k): int(v) for k, v in worker.session_type_counts.items()},
+                    "line_crossings": [int(v) for v in worker.three_line.crossings],
+                    "line_recoveries": [int(v) for v in worker.three_line.recoveries],
+                    "frame_sequence": int(review_sequence),
+                }
+                from review_video import annotate_review_summary
+                annotate_review_summary(review_frame, summary)
+                recorder.submit(review_frame, summary)
+                self._review_last_sequence = review_sequence
+
         self.display_frame(frame)
 
         self._oak_preview_frames += 1
@@ -5696,6 +5785,9 @@ class Main(QMainWindow):
             self.status_lbl.setText("LIVE · counting paused · camera and recording remain connected")
 
     def worker_done(self):
+        recorder = getattr(self, "review_video_recorder", None)
+        if recorder is not None and recorder.state == "recording":
+            recorder.stop()
         if self.worker is not None and self.worker.foreign_enabled and not self.foreign_fault:
             self.on_foreign_status("Stopped · foreign detector offline")
         self.oak_preview_timer.stop()
@@ -6639,6 +6731,14 @@ class Main(QMainWindow):
                 event.ignore()
                 return
 
+        review_recorder=getattr(self,"review_video_recorder",None)
+        if review_recorder is not None:
+            review_recorder.stop()
+            if not review_recorder.join(8):
+                QMessageBox.warning(self,"Still stopping","The review video is still finalising. Wait, then close the app again.")
+                self.closing=False
+                event.ignore()
+                return
         live_loader=getattr(self,"_live_loader",None)
         if live_loader is not None:live_loader.wait(3)
         csv_timer=getattr(self,"_csv_flush_timer",None)
