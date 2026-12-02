@@ -76,7 +76,7 @@ try:
 finally:
  if source:source.release()
  m.dai.Device=original;m.OAK_RECORDINGS=original_folder;m.RECORD_OAK_VIDEO=False
-print('PASS: actual OakSource recording thread writes and finalises playable MP4 on shutdown')
+print('PASS: encoded OAK packets no longer create an unannotated review MP4')
 # Both neural branches must pair with THEIR OWN passthrough frame sequence.
 class ForeignDevice(Device):
  def __init__(self,*args):
