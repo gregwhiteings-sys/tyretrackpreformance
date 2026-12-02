@@ -1442,9 +1442,9 @@ class OakSource:
             self.stop_event.set()
 
     def _record_loop(self):
-        from oak_recording import EncodedRecorder
+        # OAK encoded packets are retained only for optional clean training footage.
+        # The user-facing Record OAK option writes annotated analysed frames in Main.
         from training_recording import TrainingRecorder
-        recorder = EncodedRecorder(OAK_RECORDINGS, log, fps=self.capture_fps)
         training=TrainingRecorder(DATA/'oak_training',log,fps=self.capture_fps)
         self.training_capture=training
         drained = 0
@@ -1454,23 +1454,19 @@ class OakSource:
                 packet = self.encoded_queue.tryGet()
                 if packet is None:
                     if self.stop_event.is_set(): break
-                    if not RECORD_OAK_VIDEO: recorder.close()
                     self.stop_event.wait(.005)
                     continue
                 data=packet.getData();sequence=int(packet.getSequenceNum());stamp=brisbane_now()
                 training.feed(data,stamp,sequence,self.training_active,AUTO_TRAINING_RECORDING)
                 self.training_recording_status=training.state
-                recorder.feed(data, stamp, sequence,
-                              enabled=RECORD_OAK_VIDEO)
-                self.recording_path = training.path or (str(recorder.path.with_suffix(".mp4")) if recorder.path else None)
-                self.record_drops = recorder.gaps
+                self.recording_path = training.path
+                self.record_drops = 0
         except Exception:
             self.training_recording_status='paused: recording thread error'
-            log("OAK H264 recording failed; live counting continues:\n" + traceback.format_exc())
+            log("OAK recording worker failed; live counting continues:\n" + traceback.format_exc())
         finally:
             training.close()
             self.training_capture=None
-            recorder.close()
 
     def read(self):
         """For inference: return the newest frame and its sequence."""
