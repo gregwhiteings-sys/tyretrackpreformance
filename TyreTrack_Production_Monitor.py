@@ -1442,9 +1442,9 @@ class OakSource:
             self.stop_event.set()
 
     def _record_loop(self):
-        from oak_recording import EncodedRecorder
+        # OAK encoded packets are retained only for optional clean training footage.
+        # The user-facing Record OAK option writes annotated analysed frames in Main.
         from training_recording import TrainingRecorder
-        recorder = EncodedRecorder(OAK_RECORDINGS, log, fps=self.capture_fps)
         training=TrainingRecorder(DATA/'oak_training',log,fps=self.capture_fps)
         self.training_capture=training
         drained = 0
@@ -1454,23 +1454,19 @@ class OakSource:
                 packet = self.encoded_queue.tryGet()
                 if packet is None:
                     if self.stop_event.is_set(): break
-                    if not RECORD_OAK_VIDEO: recorder.close()
                     self.stop_event.wait(.005)
                     continue
                 data=packet.getData();sequence=int(packet.getSequenceNum());stamp=brisbane_now()
                 training.feed(data,stamp,sequence,self.training_active,AUTO_TRAINING_RECORDING)
                 self.training_recording_status=training.state
-                recorder.feed(data, stamp, sequence,
-                              enabled=RECORD_OAK_VIDEO)
-                self.recording_path = training.path or (str(recorder.path.with_suffix(".mp4")) if recorder.path else None)
-                self.record_drops = recorder.gaps
+                self.recording_path = training.path
+                self.record_drops = 0
         except Exception:
             self.training_recording_status='paused: recording thread error'
-            log("OAK H264 recording failed; live counting continues:\n" + traceback.format_exc())
+            log("OAK recording worker failed; live counting continues:\n" + traceback.format_exc())
         finally:
             training.close()
             self.training_capture=None
-            recorder.close()
 
     def read(self):
         """For inference: return the newest frame and its sequence."""
@@ -2296,7 +2292,7 @@ class CounterWorker(QThread):
                                 if self.size_trial_enabled:
                                     self.pending_size_counts[track_id]=dict(source=source_name,confidence=float(confidence),
                                         original=tyre_type,vote=class_conf,stamp=count_stamp,frame=self.processing_frame,
-                                        sequence=frame_sequence,recording=getattr(source,'recording_path',None),mono=time.monotonic())
+                                        sequence=frame_sequence,recording=getattr(source,'review_recording_path',None) or getattr(source,'recording_path',None),mono=time.monotonic())
                                 else:
                                     log_count(source_name, track_id, confidence, tyre_type, class_conf)
                                     self.session_type_counts[tyre_type] += 1
@@ -2846,6 +2842,9 @@ class Main(QMainWindow):
         self.video_test_pending = False
         self.video_test_cancelled = False
         self.video_path = ""
+        self.review_video_recorder = None
+        self._review_last_sequence = None
+        self._record_oak_enabled_last = False
         self.fullscreen_dialog = None
         self.fullscreen_video = None
         self.session = 0
@@ -2891,6 +2890,7 @@ class Main(QMainWindow):
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
         self.clock.start(1000)
+        self.clock.timeout.connect(self.refresh_review_recording_status)
         self.source_combo.hide()
         self.browse_btn.hide()
         self.file_lbl.hide()
@@ -3581,16 +3581,16 @@ class Main(QMainWindow):
         test_note.hide()
 
         self.record_oak_checkbox = QCheckBox(
-            "Record OAK video (MP4)"
+            "Record OAK video · annotated 5-minute clips"
         )
-        self.record_oak_checkbox.setToolTip("H264 compressed on OAK; MP4 finalises every 15 minutes or when recording stops. Uses disk space.")
+        self.record_oak_checkbox.setToolTip("Records analysed OAK frames with tyre boxes, IDs, predicted classes, total and class counts, and line-crossing counters. Saves five-minute MP4 clips plus JSON summaries in data/oak_recordings. Uncheck to stop. This does not change the counting logic.")
         self.record_oak_checkbox.setChecked(False)
-        self.record_oak_checkbox.toggled.connect(
-            set_oak_recording
-        )
-        source_layout.addWidget(
-            self.record_oak_checkbox
-        )
+        self.record_oak_checkbox.toggled.connect(set_oak_recording)
+        source_layout.addWidget(self.record_oak_checkbox)
+        self.review_record_status = QLabel("Off · annotated clips are saved in data/oak_recordings")
+        self.review_record_status.setWordWrap(True)
+        self.review_record_status.setObjectName("helper")
+        source_layout.addWidget(self.review_record_status)
         self.overlap_auto_checkbox=QCheckBox('Overlap: automatically add one missed tyre')
         self.overlap_auto_checkbox.setChecked(get_state('overlap_auto_enabled','1')=='1')
         self.overlap_auto_checkbox.setToolTip('65% confidence, three stable observations, one linked OAK count. Adds one unclassified tyre once after tracks leave. Two counts: no addition. Tests/paused/outside hours excluded. Review/reverse automatic corrections below.')
@@ -5381,6 +5381,30 @@ class Main(QMainWindow):
         self.camera2_view.setText("")
         self.camera2_view.setPixmap(pix.scaled(self.camera2_view.size(),Qt.KeepAspectRatio,Qt.FastTransformation))
 
+    def refresh_review_recording_status(self):
+        recorder = self.review_video_recorder
+        if recorder is None:
+            self.review_record_status.setText(
+                "Waiting for OAK camera · annotated clips save in data/oak_recordings"
+                if RECORD_OAK_VIDEO else
+                "Off · annotated clips are saved in data/oak_recordings"
+            )
+        elif recorder.state == "recording":
+            elapsed = int(recorder.elapsed_seconds)
+            self.review_record_status.setText(
+                f"Recording {elapsed // 60:02d}:{elapsed % 60:02d} / 05:00 · "
+                f"{recorder.source_frames_queued} analysed frames · skipped {recorder.dropped_frames}"
+            )
+        elif recorder.state == "finalizing":
+            self.review_record_status.setText("Finalising the five-minute MP4 and count summary…")
+        elif recorder.state == "saved":
+            self.review_record_status.setText(
+                f"Saved {recorder.path.name} · {recorder.frames_written} video frames · "
+                f"{recorder.dropped_frames} preview frames skipped · data/oak_recordings"
+            )
+        elif recorder.state == "error":
+            self.review_record_status.setText("OAK review recording failed: " + str(recorder.error))
+
     def display_oak_preview(self):
         now = time.monotonic()
         previous = getattr(self, "_last_preview_callback", now)
@@ -5399,9 +5423,31 @@ class Main(QMainWindow):
         detections = ()
         mode = self.overlay_mode_combo.currentText()
         matched_view = self.oak_view_combo.currentText() == "Show Boxes"
+        recorder = self.review_video_recorder
+        if RECORD_OAK_VIDEO:
+            should_start = recorder is None or recorder.state == "saved" or (
+                recorder.state == "error" and not self._record_oak_enabled_last
+            )
+            if should_start:
+                try:
+                    from review_video import FiveMinuteReviewRecorder
+                    recorder = FiveMinuteReviewRecorder(OAK_RECORDINGS, fps=15.0, duration_seconds=300)
+                    self.review_video_recorder = recorder
+                    self._review_last_sequence = None
+                    worker.oak_source.review_recording_path = str(recorder.path)
+                except Exception as exc:
+                    log("Annotated OAK recording start failed: " + str(exc))
+                    self.review_record_status.setText("OAK review recording failed: " + str(exc))
+            elif recorder is not None and recorder.state == "recording":
+                worker.oak_source.review_recording_path = str(recorder.path)
+        elif recorder is not None and recorder.state == "recording":
+            recorder.stop()
+            worker.oak_source.review_recording_path = None
+        self._record_oak_enabled_last = bool(RECORD_OAK_VIDEO)
+        recording_review = recorder is not None and recorder.state == "recording"
         # AI boxes and labels stay on the exact analysed frame; live view is independent.
+        overlay = worker.latest_oak_overlay() if matched_view or recording_review else None
         if matched_view:
-            overlay = worker.latest_oak_overlay()
             if overlay is None:
                 return
             captured_at, sequence, dimensions, detections, processed_frame, result = overlay
@@ -5437,6 +5483,30 @@ class Main(QMainWindow):
                 cv2.putText(frame, label, (10,max(18,y-7)), cv2.FONT_HERSHEY_SIMPLEX,.5,(220,220,220),1)
         counts = worker.three_line
         cv2.putText(frame, f"{counts.mode.upper().replace('ZIGZAG_REVERSE','DIAGONAL 2').replace('ZIGZAG','DIAGONAL')} S:{counts.crossings[0]} M:{counts.crossings[1]} E:{counts.crossings[2]} | recovered M:{counts.recoveries[1]} E:{counts.recoveries[2]}", (8,frame.shape[0]-10), cv2.FONT_HERSHEY_SIMPLEX,.4,(255,255,255),1)
+        if recording_review and overlay is not None:
+            _, review_sequence, _, review_detections, processed_frame, _ = overlay
+            if review_sequence != self._review_last_sequence:
+                review_frame = processed_frame.copy()
+                draw_detections(review_frame, review_detections)
+                draw_line_and_total(
+                    review_frame, worker.line_ratio, worker.line_angle, worker.line_length,
+                    worker.session_count, worker.three_line.mode, worker.direction,
+                    worker.three_line.top_ratio, worker.three_line.bottom_ratio,
+                    worker.three_line.left_ratio, worker.three_line.right_ratio,
+                )
+                summary = {
+                    "elapsed_seconds": int(recorder.elapsed_seconds),
+                    "total_count": int(worker.session_count),
+                    "classes": {str(k): int(v) for k, v in worker.session_type_counts.items()},
+                    "line_crossings": [int(v) for v in worker.three_line.crossings],
+                    "line_recoveries": [int(v) for v in worker.three_line.recoveries],
+                    "frame_sequence": int(review_sequence),
+                }
+                from review_video import annotate_review_summary
+                annotate_review_summary(review_frame, summary)
+                recorder.submit(review_frame, summary)
+                self._review_last_sequence = review_sequence
+
         self.display_frame(frame)
 
         self._oak_preview_frames += 1
@@ -5696,6 +5766,9 @@ class Main(QMainWindow):
             self.status_lbl.setText("LIVE · counting paused · camera and recording remain connected")
 
     def worker_done(self):
+        recorder = getattr(self, "review_video_recorder", None)
+        if recorder is not None and recorder.state == "recording":
+            recorder.stop()
         if self.worker is not None and self.worker.foreign_enabled and not self.foreign_fault:
             self.on_foreign_status("Stopped · foreign detector offline")
         self.oak_preview_timer.stop()
@@ -6639,6 +6712,14 @@ class Main(QMainWindow):
                 event.ignore()
                 return
 
+        review_recorder=getattr(self,"review_video_recorder",None)
+        if review_recorder is not None:
+            review_recorder.stop()
+            if not review_recorder.join(8):
+                QMessageBox.warning(self,"Still stopping","The review video is still finalising. Wait, then close the app again.")
+                self.closing=False
+                event.ignore()
+                return
         live_loader=getattr(self,"_live_loader",None)
         if live_loader is not None:live_loader.wait(3)
         csv_timer=getattr(self,"_csv_flush_timer",None)
