@@ -1054,12 +1054,33 @@ def acceptable_box(box, width, height):
 
 
 def draw_detections(frame, detections):
+    """Draw tracked tyre boxes using the final three-class result, not detector class."""
     height, width = frame.shape[:2]
+    names = {
+        "passenger": "PASSENGER",
+        "standard_suv": "STANDARD SUV",
+        "heavy_4x4": "HEAVY 4X4",
+        "truck": "TRUCK",
+        "4x4": "SUV / 4X4",
+        "unknown": "UNCLASSIFIED",
+    }
+    colours = {
+        "passenger": (60, 220, 80),
+        "standard_suv": (255, 140, 35),
+        "heavy_4x4": (225, 225, 225),
+        "truck": (180, 100, 255),
+        "4x4": (255, 140, 35),
+        "unknown": (180, 180, 180),
+    }
+    drawn = 0
 
     for detection in detections:
-        x1, y1, x2, y2, track_id, confidence = detection[:6]
+        x1, y1, x2, y2, track_id, detector_confidence = detection[:6]
         tyre_type = detection[6] if len(detection) > 6 else "unknown"
-        colour = (60,220,80) if tyre_type == "passenger" else (255,140,35) if tyre_type == "4x4" else (180,180,180)
+        class_score = detection[7] if len(detection) > 7 else None
+        classification_default = bool(detection[8]) if len(detection) > 8 else False
+        label_name = names.get(tyre_type, str(tyre_type).replace("_", " ").upper())
+        colour = colours.get(tyre_type, colours["unknown"])
         x1 = max(0, min(width - 1, x1))
         x2 = max(0, min(width - 1, x2))
         y1 = max(0, min(height - 1, y1))
@@ -1069,37 +1090,25 @@ def draw_detections(frame, detections):
             continue
 
         centre_x, centre_y = count_point((x1,y1,x2,y2),width,height)
-
         inset_x = round((x2 - x1) * VISUAL_BOX_INSET)
         inset_y = round((y2 - y1) * VISUAL_BOX_INSET)
-
         bx1, by1 = x1 + inset_x, y1 + inset_y
         bx2, by2 = x2 - inset_x, y2 - inset_y
+        cv2.rectangle(frame, (bx1, by1), (bx2, by2), colour, 1)
+        cv2.circle(frame, (centre_x, centre_y), 5, (0, 0, 255), -1)
 
-        cv2.rectangle(
-            frame,
-            (bx1, by1),
-            (bx2, by2),
-            colour,
-            1,
-        )
-        cv2.circle(
-            frame,
-            (centre_x, centre_y),
-            5,
-            (0, 0, 255),
-            -1,
-        )
+        label = f"{label_name} ID {track_id}"
+        if class_score is not None:
+            label += f" CLS {float(class_score):.0%}"
+        if classification_default:
+            label += " DEFAULT"
+        label += f" DET {float(detector_confidence):.0%}"
         cv2.putText(
-            frame,
-            f"{tyre_type.upper()} ID {track_id}  {confidence:.2f}",
-            (bx1, max(24, by1 - 7)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.52,
-            colour,
-            2,
+            frame, label, (bx1, max(24, by1 - 7)),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.43, colour, 2, cv2.LINE_AA,
         )
-
+        drawn += 1
+    return drawn
 
 def draw_line_and_total(
     frame, line_ratio, line_angle, line_length, total, mode="horizontal", direction="Bottom to Top", top=.22, bottom=.78, left_ratio=0., right_ratio=1.
@@ -2217,15 +2226,6 @@ class CounterWorker(QThread):
                         self.last_seen_frame[track_id] = self.processing_frame
                         if confidence >= self.confidence:
                             self.confirmed_ids.add(track_id)
-                        detections.append(
-                            (
-                                x1, y1, x2, y2,
-                                int(track_id),
-                                float(confidence),
-                                class_name,
-                            )
-                        )
-
                         # Classification label for this tracked tyre.
                         tyre_type, class_score = tyre_class_vote(
                             self.class_votes.get(track_id, {})
@@ -2233,17 +2233,35 @@ class CounterWorker(QThread):
 
                         size_changed = False
                         size_evidence = None
+                        classification_default = False
                         if self.size_trial_enabled:
                             size_evidence=self.size_classifier.decision(track_id,self.processing_frame)
                             if self.oak_size_model is not None:
                                 size_evidence=self.oak_size_model.decision(track_id)
                             tyre_type=size_evidence["final_class"]
+                            probabilities=size_evidence.get("classifier_probabilities")
+                            if "classifier_ready" in size_evidence:
+                                if size_evidence.get("classifier_ready") and probabilities:
+                                    class_score=float(max(probabilities))
+                                else:
+                                    class_score=None
+                                    classification_default=True
+                            elif size_evidence.get("size_passenger_default"):
+                                class_score=None
+                                classification_default=True
+                            elif size_evidence.get("diameter_mm") is not None:
+                                # Belt-relative size estimates have no probability score.
+                                class_score=None
+
                         if tyre_type == "passenger":
                             display_type = "PASSENGER"
                             display_colour = (60, 220, 80)
                         elif tyre_type in ("standard_suv","heavy_4x4"):
                             display_type=SIZE_LABELS[tyre_type].upper()
-                            display_colour=(255,180,65) if tyre_type=="standard_suv" else (225,225,225)
+                            display_colour=(255,140,35) if tyre_type=="standard_suv" else (225,225,225)
+                        elif tyre_type == "truck":
+                            display_type = "TRUCK"
+                            display_colour = (180, 100, 255)
                         elif tyre_type == "4x4":
                             display_type = "SUV / 4X4"
                             display_colour = (255, 140, 35)
@@ -2251,17 +2269,28 @@ class CounterWorker(QThread):
                             display_type = "UNCLASSIFIED"
                             display_colour = (180, 180, 180)
 
-                        label = (
-                            f"{display_type} "
-                            f"ID:{int(track_id)} "
-                            f"vote:{class_score:.0%}"
-                        )
+                        # Keep the final per-track class in the overlay tuple.
+                        # Show Boxes must match the current classifier, not the detector's
+                        # older generic class name. Indexes 0-5 stay stable for other tools.
+                        detections.append((
+                            x1, y1, x2, y2, int(track_id), float(confidence),
+                            tyre_type, class_score, classification_default,
+                        ))
 
+                        label = f"{display_type} ID:{int(track_id)}"
+                        if class_score is not None:
+                            label += f" CLS:{class_score:.0%}"
+                        if classification_default:
+                            label += " DEFAULT"
                         if size_evidence:
-                            mm=size_evidence["diameter_mm"]
-                            label += f" ~{mm:.0f}mm TRIAL" if mm is not None else " Passenger default TRIAL"
-                            if size_changed: label += " assisted"
-                        if self.show_tyre_labels:
+                            mm=size_evidence.get("diameter_mm")
+                            if mm is not None:
+                                label += f" ~{mm:.0f}mm TRIAL"
+                            elif classification_default:
+                                label += " TRIAL"
+                            if size_changed:
+                                label += " assisted"
+                        if self.show_tyre_labels and self.source_kind != "oak":
                             cv2.putText(
                                 frame,
                                 label,
@@ -2272,8 +2301,6 @@ class CounterWorker(QThread):
                                 2,
                                 cv2.LINE_AA
                             )
-
-
 
                         if test_counter is not None:
                             test_counter.observe(int(track_id),cx,counting_y,width,height,self.line_ratio,
@@ -5458,8 +5485,9 @@ class Main(QMainWindow):
         if frame is None or display_key == self._oak_preview_sequence:
             return
         self._oak_preview_sequence = display_key
+        visible_box_count = 0
         if matched_view:
-            draw_detections(frame, detections)
+            visible_box_count = draw_detections(frame, detections)
         if not matched_view:
             cv2.putText(frame, "SMOOTH LIVE", (8,18), cv2.FONT_HERSHEY_SIMPLEX,.42,(255,255,255),1)
 
@@ -5474,6 +5502,13 @@ class Main(QMainWindow):
             worker.three_line.top_ratio,worker.three_line.bottom_ratio,
             worker.three_line.left_ratio,worker.three_line.right_ratio,
         )
+        if matched_view:
+            visible_text=f"BOXES NOW {visible_box_count}  |  SESSION COUNT {worker.session_count}"
+            text_width=cv2.getTextSize(visible_text,cv2.FONT_HERSHEY_SIMPLEX,.40,1)[0][0]
+            left=max(8,frame.shape[1]-text_width-16)
+            cv2.rectangle(frame,(left,8),(frame.shape[1]-8,35),(0,0,0),-1)
+            cv2.putText(frame,visible_text,(left+4,27),cv2.FONT_HERSHEY_SIMPLEX,.40,
+                (255,255,255),1,cv2.LINE_AA)
 
         if self.show_fixed_lines.isChecked():
             h, w = frame.shape[:2]
