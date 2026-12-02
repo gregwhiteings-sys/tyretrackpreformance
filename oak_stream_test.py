@@ -49,7 +49,7 @@ finally:
  m.dai.Device=original
 assert not source.reader.is_alive() and not source.preview_reader.is_alive()
 print('PASS: independent preview, exact AI sequence match, no unmatched publication, periodic timing summary, clean thread shutdown')
-# Exercise the real source recording thread with camera-like encoded packets.
+# Ensure encoded OAK packets no longer create a raw user-facing MP4.
 import tempfile,av
 from pathlib import Path
 with av.open(str(Path(__file__).parent/'test_data/oak_h264_sample.h264'),format='h264') as fixture:
@@ -71,9 +71,8 @@ try:
   while source.encoded_queue.items and time.monotonic()<deadline:time.sleep(.005)
   source.release()
   assert not source.recorder.is_alive(), 'Recording thread did not finalise'
-  files=list(Path(folder).rglob('*.mp4'));assert len(files)==1,logs
-  with av.open(str(files[0])) as recorded:
-   assert sum(1 for _ in recorded.decode(video=0))==45
+  files=list(Path(folder).rglob('*.mp4'))
+  assert not files, 'Raw OAK packets must not create the user-facing review MP4; annotated review clips are written from the analysed preview in Main'
 finally:
  if source:source.release()
  m.dai.Device=original;m.OAK_RECORDINGS=original_folder;m.RECORD_OAK_VIDEO=False
