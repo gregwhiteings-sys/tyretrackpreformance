@@ -2296,7 +2296,7 @@ class CounterWorker(QThread):
                                 if self.size_trial_enabled:
                                     self.pending_size_counts[track_id]=dict(source=source_name,confidence=float(confidence),
                                         original=tyre_type,vote=class_conf,stamp=count_stamp,frame=self.processing_frame,
-                                        sequence=frame_sequence,recording=getattr(source,'recording_path',None),mono=time.monotonic())
+                                        sequence=frame_sequence,recording=getattr(source,'review_recording_path',None) or getattr(source,'recording_path',None),mono=time.monotonic())
                                 else:
                                     log_count(source_name, track_id, confidence, tyre_type, class_conf)
                                     self.session_type_counts[tyre_type] += 1
@@ -2848,6 +2848,7 @@ class Main(QMainWindow):
         self.video_path = ""
         self.review_video_recorder = None
         self._review_last_sequence = None
+        self._record_oak_enabled_last = False
         self.fullscreen_dialog = None
         self.fullscreen_video = None
         self.session = 0
@@ -3584,20 +3585,13 @@ class Main(QMainWindow):
         test_note.hide()
 
         self.record_oak_checkbox = QCheckBox(
-            "Record OAK video (MP4)"
+            "Record OAK video · annotated 5-minute clips"
         )
-        self.record_oak_checkbox.setToolTip("H264 compressed on OAK; MP4 finalises every 15 minutes or when recording stops. Uses disk space.")
+        self.record_oak_checkbox.setToolTip("Records analysed OAK frames with tyre boxes, IDs, predicted classes, total and class counts, and line-crossing counters. Saves five-minute MP4 clips plus JSON summaries in data/oak_recordings. Uncheck to stop. This does not change the counting logic.")
         self.record_oak_checkbox.setChecked(False)
-        self.record_oak_checkbox.toggled.connect(
-            set_oak_recording
-        )
-        source_layout.addWidget(
-            self.record_oak_checkbox
-        )
-        self.review_record_btn = QPushButton("Start 5-minute count/class review recording")
-        self.review_record_btn.clicked.connect(self.toggle_review_recording)
-        source_layout.addWidget(self.review_record_btn)
-        self.review_record_status = QLabel("Manual OAK test only · records analysed frames and count/class overlays")
+        self.record_oak_checkbox.toggled.connect(set_oak_recording)
+        source_layout.addWidget(self.record_oak_checkbox)
+        self.review_record_status = QLabel("Off · annotated clips are saved in data/oak_recordings")
         self.review_record_status.setWordWrap(True)
         self.review_record_status.setObjectName("helper")
         source_layout.addWidget(self.review_record_status)
@@ -5391,58 +5385,29 @@ class Main(QMainWindow):
         self.camera2_view.setText("")
         self.camera2_view.setPixmap(pix.scaled(self.camera2_view.size(),Qt.KeepAspectRatio,Qt.FastTransformation))
 
-    def toggle_review_recording(self):
-        recorder = self.review_video_recorder
-        if recorder is not None and recorder.state == "recording":
-            recorder.stop()
-            self.refresh_review_recording_status()
-            return
-        worker = self.worker
-        if worker is None or not worker.isRunning() or worker.source_kind != "oak":
-            self.review_record_status.setText("Start the OAK camera before recording.")
-            return
-        if not getattr(worker, "manual_test", False):
-            self.review_record_status.setText("Select Manual OAK test before starting. Test counts remain separate from production.")
-            return
-        try:
-            from review_video import FiveMinuteReviewRecorder
-            self.review_video_recorder = FiveMinuteReviewRecorder(REPORTS / "video_reviews", fps=15.0, duration_seconds=300)
-            self._review_last_sequence = None
-            self.review_record_btn.setText("Stop 5-minute review recording")
-            self.review_record_status.setText("Recording analysed OAK frames with tyre IDs, classes, total and class counts. Auto-stops after 5 minutes.")
-        except Exception as exc:
-            self.review_record_status.setText("Could not start review recording: " + str(exc))
-            log("Five-minute review video start failed: " + str(exc))
-
     def refresh_review_recording_status(self):
         recorder = self.review_video_recorder
         if recorder is None:
-            return
-        if recorder.state == "recording":
+            self.review_record_status.setText(
+                "Waiting for OAK camera · annotated clips save in data/oak_recordings"
+                if RECORD_OAK_VIDEO else
+                "Off · annotated clips are saved in data/oak_recordings"
+            )
+        elif recorder.state == "recording":
             elapsed = int(recorder.elapsed_seconds)
-            self.review_record_btn.setText("Stop 5-minute review recording")
-            self.review_record_btn.setEnabled(True)
             self.review_record_status.setText(
                 f"Recording {elapsed // 60:02d}:{elapsed % 60:02d} / 05:00 · "
-                f"{recorder.frames_written} frames · skipped {recorder.dropped_frames} busy frames"
+                f"{recorder.source_frames_queued} analysed frames · skipped {recorder.dropped_frames}"
             )
         elif recorder.state == "finalizing":
-            self.review_record_btn.setText("Finishing review video…")
-            self.review_record_btn.setEnabled(False)
-            self.review_record_status.setText("Finishing the MP4 and count summary.")
+            self.review_record_status.setText("Finalising the five-minute MP4 and count summary…")
         elif recorder.state == "saved":
-            self.review_record_btn.setText("Start 5-minute count/class review recording")
-            self.review_record_btn.setEnabled(True)
             self.review_record_status.setText(
-                f"Saved {recorder.path.name} · {recorder.frames_written} frames · "
-                f"{recorder.dropped_frames} preview frames skipped · reports/video_reviews"
+                f"Saved {recorder.path.name} · {recorder.frames_written} video frames · "
+                f"{recorder.dropped_frames} preview frames skipped · data/oak_recordings"
             )
         elif recorder.state == "error":
-            self.review_record_btn.setText("Start 5-minute count/class review recording")
-            self.review_record_btn.setEnabled(True)
-            self.review_record_status.setText("Review recording failed: " + str(recorder.error))
-        if recorder.state in ("saved", "error") and recorder.join(0):
-            return
+            self.review_record_status.setText("OAK review recording failed: " + str(recorder.error))
 
     def display_oak_preview(self):
         now = time.monotonic()
@@ -5463,6 +5428,26 @@ class Main(QMainWindow):
         mode = self.overlay_mode_combo.currentText()
         matched_view = self.oak_view_combo.currentText() == "Show Boxes"
         recorder = self.review_video_recorder
+        if RECORD_OAK_VIDEO:
+            should_start = recorder is None or recorder.state == "saved" or (
+                recorder.state == "error" and not self._record_oak_enabled_last
+            )
+            if should_start:
+                try:
+                    from review_video import FiveMinuteReviewRecorder
+                    recorder = FiveMinuteReviewRecorder(OAK_RECORDINGS, fps=15.0, duration_seconds=300)
+                    self.review_video_recorder = recorder
+                    self._review_last_sequence = None
+                    worker.oak_source.review_recording_path = str(recorder.path)
+                except Exception as exc:
+                    log("Annotated OAK recording start failed: " + str(exc))
+                    self.review_record_status.setText("OAK review recording failed: " + str(exc))
+            elif recorder is not None and recorder.state == "recording":
+                worker.oak_source.review_recording_path = str(recorder.path)
+        elif recorder is not None and recorder.state == "recording":
+            recorder.stop()
+            worker.oak_source.review_recording_path = None
+        self._record_oak_enabled_last = bool(RECORD_OAK_VIDEO)
         recording_review = recorder is not None and recorder.state == "recording"
         # AI boxes and labels stay on the exact analysed frame; live view is independent.
         overlay = worker.latest_oak_overlay() if matched_view or recording_review else None
