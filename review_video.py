@@ -140,7 +140,7 @@ class FiveMinuteReviewRecorder:
                     "late_preview_frames": self.late_source_frames,
                     "frame_size": [width, height],
                     "final_count_snapshot": self.last_summary,
-                    "purpose": "manual OAK count and class review; review overlay is diagnostic, not a production count record",
+                    "purpose": "OAK count and class review; overlay is diagnostic and does not alter stored counts",
                 }
                 temporary = self.summary_path.with_suffix(".json.tmp")
                 temporary.write_text(json.dumps(record, indent=2, allow_nan=False), encoding="utf-8")
