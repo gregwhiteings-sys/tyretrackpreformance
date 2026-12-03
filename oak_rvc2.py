@@ -80,7 +80,7 @@ def read_layers(packet,kind):
         if out.size!=18144:raise ValueError('Malformed tyre detection tensor')
         return out
     out=np.asarray(packet.getLayerFp16('output0'),dtype=np.float32)
-    if out.size!=7*3549:raise ValueError('Malformed 3-class foreign YOLOv8 output0 tensor')
+    if out.size!=7*3549:raise ValueError('Malformed foreign YOLOv8 output0 tensor (expected 3 classes)')
     return {'output0':out.reshape(1,7,3549)}
 
 def unletterbox(image,kind='tyre'):
