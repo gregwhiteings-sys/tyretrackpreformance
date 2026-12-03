@@ -30,7 +30,7 @@ def fixture():
     return w
 
 def raw(cls=0):
-    a=np.zeros((1,8,3549),np.float32);a[0,:4,0]=[208,208,80,80];a[0,4+cls,0]=.95
+    a=np.zeros((1,7,3549),np.float32);a[0,:4,0]=[208,208,80,80];a[0,4+cls,0]=.95
     return {'output0':a}
 
 preview=np.full((7,13,3),17,np.uint8)
@@ -50,10 +50,12 @@ assert w.foreign_presence_tracker.tracks[0]['hits']==hits
 w.item=(4,paired,raw(),7.);check(w,preview)
 assert len(w.foreign_event.values)==1
 
-# Class 3 is still suppressed with the real four-class decoder.
-w=fixture()
-for seq in [1,2,3]:w.item=(seq,paired,raw(3),9.9);check(w,preview)
-assert not w.foreign_event.values and not w.foreign_failed
+# Each of the three trained classes is eligible for an alert.
+for class_id in (1,2):
+    w=fixture()
+    for seq in [1,2,3]:w.item=(seq,paired,raw(class_id),9.9);check(w,preview)
+    assert not w.foreign_failed
+    assert len(w.foreign_event.values)==1 and w.foreign_event.values[0]['class_id']==class_id
 
 # PC evidence continues to use the exact frame submitted to PC inference.
 class Values:
@@ -72,4 +74,4 @@ assert len(w.foreign_event.values)==1
 assert np.all(w.foreign_event.values[0]['frame']==42)
 assert w.foreign_event.values[0]['evidence_frame_kind']=='pc_inference'
 assert w.foreign_event.values[0]['frame_sequence'] is None
-print('PASS: shipped worker saves matched OAK pixels and dimensions, copied evidence, sequence/hash/age provenance; stale/duplicate packets ignored; normal tyres excluded; PC evidence retained')
+print('PASS: shipped worker saves matched OAK pixels and dimensions, copied evidence, sequence/hash/age provenance; stale/duplicate packets ignored; all three model classes retained; PC evidence retained')
