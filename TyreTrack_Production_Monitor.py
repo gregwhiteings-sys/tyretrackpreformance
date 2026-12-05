@@ -2066,11 +2066,25 @@ class CounterWorker(QThread):
                     self.three_line.reset_positions()
                     if self.logic_test_counter is not None:self.logic_test_counter.reset_positions()
                 enabled = oak_in_operating_hours() and not self.operator_paused
+                if self.operator_paused:
+                    # Never let motion observed before an operator pause complete a count after resume.
+                    self.three_line.reset_positions()
                 if self.source_kind=='oak':source.training_active=bool(enabled and not self.manual_test)
                 if enabled != self.counting_enabled:
-                    self.three_line.reset_positions()
+                    # Keep line-tracking state across the scheduled shift boundary so an
+                    # in-flight tyre can still complete a valid crossing after hours.
                     self.counting_enabled = enabled
-                    self.status.emit("COUNTING" if enabled else "LIVE · counting paused / outside production hours")
+                    if enabled:
+                        self.status.emit("COUNTING")
+                    elif self.operator_paused:
+                        self.status.emit("LIVE · counting paused by operator")
+                    elif self.source_kind == "oak" and not self.manual_test:
+                        self.status.emit("OVERTIME MONITOR · tyres crossing the count lines are counted")
+                    else:
+                        self.status.emit("LIVE · counting paused / outside production hours")
+                elif (self.processing_frame == 0 and not enabled and self.source_kind == "oak"
+                      and not self.manual_test and not self.operator_paused):
+                    self.status.emit("OVERTIME MONITOR · tyres crossing the count lines are counted")
                 if self.source_kind == "oak":
                     ok, frame, frame_sequence = source.read()
                 else:
@@ -2305,12 +2319,18 @@ class CounterWorker(QThread):
                         if test_counter is not None:
                             test_counter.observe(int(track_id),cx,counting_y,width,height,self.line_ratio,
                                                  self.processing_frame,confidence >= self.confidence,(x2-x1,y2-y1))
-                        if self.counting_enabled:
+                        # Keep the three-line tracker observing OAK tyres outside
+                        # shift hours. Only validated line-crossing events are counted;
+                        # manual pauses and video-review sessions remain gated.
+                        overtime_monitor = (self.source_kind == "oak" and not self.manual_test
+                                            and not self.operator_paused)
+                        if self.counting_enabled or overtime_monitor:
                             event = self.three_line.observe(
                                 int(track_id), cx, counting_y, width, height,
                                 self.line_ratio, self.processing_frame,
                                 confidence >= self.confidence, (x2-x1,y2-y1))
-                            if event and self.running and oak_in_operating_hours() and not self.operator_paused:
+                            if event and self.running and not self.operator_paused and (
+                                    self.counting_enabled or overtime_monitor):
                                 tyre_type, class_conf = tyre_class_vote(self.class_votes.get(track_id, {}))
                                 count_stamp=brisbane_now()
                                 self.counted_ids.add(track_id)
