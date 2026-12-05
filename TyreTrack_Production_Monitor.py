@@ -2323,7 +2323,7 @@ class CounterWorker(QThread):
                         # shift hours. Only validated line-crossing events are counted;
                         # manual pauses and video-review sessions remain gated.
                         overtime_monitor = (self.source_kind == "oak" and not self.manual_test
-                                            and not self.operator_paused)
+                                            and not self.operator_paused and self.logic_test_counter is None)
                         if self.counting_enabled or overtime_monitor:
                             event = self.three_line.observe(
                                 int(track_id), cx, counting_y, width, height,
