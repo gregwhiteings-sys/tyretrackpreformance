@@ -2066,13 +2066,13 @@ class CounterWorker(QThread):
                     self.three_line.reset_positions()
                     if self.logic_test_counter is not None:self.logic_test_counter.reset_positions()
                 enabled = oak_in_operating_hours() and not self.operator_paused
+                if self.operator_paused:
+                    # Never let motion observed before an operator pause complete a count after resume.
+                    self.three_line.reset_positions()
                 if self.source_kind=='oak':source.training_active=bool(enabled and not self.manual_test)
                 if enabled != self.counting_enabled:
                     # Keep line-tracking state across the scheduled shift boundary so an
                     # in-flight tyre can still complete a valid crossing after hours.
-                    # An operator pause still clears motion spanning the intentional pause.
-                    if self.operator_paused:
-                        self.three_line.reset_positions()
                     self.counting_enabled = enabled
                     if enabled:
                         self.status.emit("COUNTING")
