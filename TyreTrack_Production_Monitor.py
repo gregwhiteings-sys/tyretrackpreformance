@@ -3050,6 +3050,7 @@ class Main(QMainWindow):
         self.production_status_lbl = QLabel("WAITING")
         self.hour_lbl = QLabel(tyre_total_text(0))
         self.day_lbl = QLabel(tyre_total_text(0))
+        self.out_of_shift_lbl = QLabel(tyre_total_text(0))
         self.month_lbl = QLabel("0")
         self.total_lbl = QLabel("—")
 
@@ -3114,7 +3115,10 @@ class Main(QMainWindow):
         self.total_weight_lbl.setStyleSheet("color:#e2e7ec;font:700 16px 'Segoe UI';letter-spacing:1px;")
         daily.layout().addWidget(self.total_weight_lbl)
         self.alltime_metric_card=metric_card("ALL-TIME TOTAL",self.total_lbl,"#e4edff")
-        self.alltime_metric_card.setToolTip("Total production tyres recorded in this installation's history")
+        self.alltime_metric_card.setToolTip("Total tyres recorded in this installation's history")
+        self.out_of_shift_metric_card=metric_card("OUT OF SHIFT",self.out_of_shift_lbl,"#ffb86b")
+        self.out_of_shift_metric_card.setFixedHeight(108)
+        self.out_of_shift_metric_card.setToolTip("Counts recorded today outside Brisbane weekday hours 05:00–17:05, including all weekend hours.")
         self.alltime_dates_lbl = QLabel("No production dates recorded")
         self.alltime_dates_lbl.setStyleSheet("color:#a3b9cf;font:600 12px 'Segoe UI';")
         self.alltime_metric_card.layout().addWidget(self.alltime_dates_lbl)
@@ -3164,9 +3168,10 @@ class Main(QMainWindow):
         today_row.addWidget(self.alltime_metric_card,1)
         counters_layout.addLayout(today_row)
         counters_layout.addWidget(self.class_summary)
-        for label in (self.day_lbl,self.total_lbl,self.passenger_lbl,self.suv_lbl,self.truck_lbl):
+        self.out_of_shift_lbl.setStyleSheet("color:#ffb86b;font:900 48px 'Consolas';")
+        for label in (self.day_lbl,self.total_lbl,self.out_of_shift_lbl,self.passenger_lbl,self.suv_lbl,self.truck_lbl):
             label.setAlignment(Qt.AlignCenter)
-        for card in (daily,self.alltime_metric_card)+tuple(self.weight_labels[k].parentWidget() for k in ('passenger','standard_suv','heavy_4x4')):
+        for card in (daily,self.alltime_metric_card,self.out_of_shift_metric_card)+tuple(self.weight_labels[k].parentWidget() for k in ('passenger','standard_suv','heavy_4x4')):
             card.findChild(QLabel,'metricName').setAlignment(Qt.AlignCenter)
         self.total_weight_lbl.setAlignment(Qt.AlignCenter)
         self.alltime_dates_lbl.setAlignment(Qt.AlignCenter)
@@ -3180,12 +3185,14 @@ class Main(QMainWindow):
         self.best_daily_card=metric_card("BEST DAY",self.best_daily_lbl,"#f1f4f7")
         self.best_daily_lbl.setStyleSheet("color:#f7f8fa;font:900 48px 'Consolas';")
         self.best_daily_lbl.setWordWrap(True)
-        for c,card in enumerate((hour,self.best_hour_card,self.best_daily_card)):
+        for c,card in enumerate((hour,self.best_hour_card,self.best_daily_card,self.out_of_shift_metric_card)):
             card.setFixedHeight(108);grid.addWidget(card,0,c);grid.setColumnStretch(c,1)
             if card is not self.best_daily_card: card.findChild(QLabel,"metricValue").setStyleSheet("font:900 44px 'Consolas';color:#f7f8fa;")
         for card,label in ((hour,self.hour_lbl),(self.best_hour_card,self.session_lbl)):
             card.findChild(QLabel,"metricName").setStyleSheet("color:#f3f7ff;font-size:18px;font-weight:900;letter-spacing:1px;")
             label.setStyleSheet("font:900 54px 'Consolas';color:#f7f8fa;")
+        self.out_of_shift_metric_card.findChild(QLabel,"metricName").setStyleSheet("color:#ffcf9a;font-size:13px;font-weight:900;")
+        self.out_of_shift_lbl.setStyleSheet("font:900 42px 'Consolas';color:#ffb86b;")
         counters_layout.addLayout(grid)
         self.record_progress=ScrollingRecordLabel("Build the next best hour")
         self.record_progress.setStyleSheet("color:#55f1d7;font:800 18px 'Segoe UI';")
@@ -6222,6 +6229,8 @@ class Main(QMainWindow):
             self.alltime_dates_lbl.setText(date_text)
         value = tyre_total_text(data['all_time'])
         if self.total_lbl.text() != value: self.total_lbl.setText(value)
+        value = tyre_total_text(data.get('out_of_shift_today', 0))
+        if self.out_of_shift_lbl.text() != value: self.out_of_shift_lbl.setText(value)
         self.refresh_weight_totals(data['types'])
 
     def request_dashboard_data(self):
@@ -6288,6 +6297,7 @@ class Main(QMainWindow):
         worker = self.worker
         test_mode = bool(worker is not None and (worker.source_kind == "video" or worker.manual_test))
         self.alltime_metric_card.setVisible(not test_mode)
+        self.out_of_shift_metric_card.setVisible(not test_mode)
         if test_mode:
             elapsed = (worker.processing_frame / max(1.0,worker.video_fps) if worker.source_kind=="video"
                        else time.monotonic()-worker.session_started_monotonic)
