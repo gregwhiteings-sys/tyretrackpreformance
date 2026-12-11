@@ -3473,12 +3473,13 @@ class Main(QMainWindow):
         tabs.setUsesScrollButtons(True)
         body.addWidget(tabs, 2)
         tabs.hide()
-        settings_button = QPushButton("Admin Settings")
+        settings_button = QPushButton("SHREDDER HOURS / OEE SETTINGS")
+        settings_button.setToolTip("Open admin tabs, including shredder meter readings and OEE settings.")
         def toggle_admin():
             if tabs.isVisible():
                 tabs.hide()
                 self.stats_scroll.show()
-                settings_button.setText("Admin Settings")
+                settings_button.setText("SHREDDER HOURS / OEE SETTINGS")
             elif self._confirm_admin_pin("open settings"):
                 # Settings take the right-hand dashboard rail instead of adding
                 # a third squeezed column that makes its controls unreadable.
@@ -3549,7 +3550,7 @@ class Main(QMainWindow):
         reviews_tab.addWidget(self.review_status_label)
         reviews_tab.addStretch()
         reports_tab = tab_page("REPORTS")
-        hours_tab = tab_page("PERFORMANCE")
+        hours_tab = tab_page("SHREDDER HOURS / OEE")
         hours_tab.addWidget(self.machine_hours_panel)
         hours_tab.addWidget(self.history_frame)
         hours_tab.addWidget(self.celebration_mute)
