@@ -6718,7 +6718,7 @@ class Main(QMainWindow):
             )
         self.hourly_strip.setFixedHeight(96 if expanded else 76)
         for block in self.dashboard_hour_blocks:
-            block.setFixedHeight(72 if expanded else 54)
+            block.setFixedHeight(74 if expanded else 56)
         self.weekday_strip.setFixedHeight(92 if expanded else 68 if tight else 72)
         for block in self.dashboard_day_blocks:
             block.setFixedHeight(72 if expanded else 48 if tight else 52)
