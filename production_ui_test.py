@@ -135,7 +135,7 @@ for _ in range(3):app.processEvents()
 w.resize(1280,720)
 for _ in range(5):app.processEvents()
 print('PASS: laptop-height 1353x689 layout keeps projection text and operator buttons in view')
-shredder_button=next(button for button in w.findChildren(QPushButton) if button.text()=="SHREDDER HOURS")
+shredder_button=next(button for button in w.findChildren(QPushButton) if button.objectName()=="shredderHoursShortcut")
 assert shredder_button.isVisible()
 w._confirm_admin_pin=lambda action:False
 shredder_button.click();app.processEvents()
