@@ -17,7 +17,7 @@ class HoursPanel(QFrame):
         outer=QVBoxLayout(self);outer.setContentsMargins(8,5,8,5);outer.setSpacing(2)
         head=QHBoxLayout();self.title=FitLabel('SHREDDER PERFORMANCE · SHIFT-END READINGS')
         self.title.setStyleSheet('color:#f1c568;font:800 12px "Segoe UI";');head.addWidget(self.title,1)
-        self.button=QPushButton('Shredder hours');self.button.setFixedHeight(25)
+        self.button=QPushButton('Enter meter reading');self.button.setToolTip('Enter the checked cumulative TOTAL HOURS reading from the shredder meter.');self.button.setFixedHeight(25)
         self.button.setStyleSheet('font:700 12px "Segoe UI";padding:2px 8px;');self.button.clicked.connect(callback);head.addWidget(self.button)
         outer.addLayout(head);row=QHBoxLayout();self.values={}
         for key,name in [('hours','ACTUAL RUNNING HOURS'),('tyres','RECORDED TYRES'),('rate','TYRES / RUNNING HOUR'),('tonnes_rate','EST. TONNES / RUNNING HOUR'),('month_tonnes_rate','MONTH AVG. EST. TONNES / RUN HOUR')]:
@@ -66,7 +66,8 @@ def open_hours(parent,root,counts_db,source):
     editor=QWidget();editor_layout=QVBoxLayout(editor);editor_layout.setContentsMargins(0,0,0,0)
     form=QFormLayout();day=QDateEdit();day.setCalendarPopup(True);day.setDisplayFormat('yyyy-MM-dd')
     today=brisbane_now().date();day.setDate(QDate(today.year,today.month,today.day));day.setMaximumDate(day.date());form.addRow('Shift date',day)
-    meter=QDoubleSpinBox();meter.setDecimals(1);meter.setRange(0,10000000);meter.setSingleStep(.1);meter.setObjectName('closingMeter');form.addRow('Closing TOTAL HOURS',meter)
+    meter=QDoubleSpinBox();meter.setDecimals(1);meter.setRange(0,10000000);meter.setSingleStep(.1);meter.setObjectName('closingMeter');meter.setToolTip('Enter the cumulative TOTAL HOURS shown on the meter. TyreTrack compares it with the previous checked reading to calculate actual hours run.')
+    form.addRow('Hour meter TOTAL HOURS (closing)',meter)
     planned_override=QCheckBox('Enter planned production minutes (overtime/weekend/extended shift)');form.addRow('',planned_override)
     planned_minutes=QSpinBox();planned_minutes.setRange(1,1440);planned_minutes.setSuffix(' min');planned_minutes.setEnabled(False);planned_override.toggled.connect(planned_minutes.setEnabled);form.addRow('Planned production time',planned_minutes)
     opening_label=QLabel();form.addRow('Previous checked reading',opening_label)
