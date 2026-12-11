@@ -7,7 +7,7 @@ extra='''
     w.refresh_month_week_totals()
     for block in w.dashboard_hour_blocks:
      assert ('kg' in block.text() or ' t' in block.text()),block.text()
-     sizes=[int(value) for value in __import__('re').findall(r'font-size:(\\d+)px',block.text())]
+     sizes=[int(value) for value in __import__('re').findall(r'font-size:(\d+)px',block.text())]
      assert sizes and max(sizes)>=10,(style,width,height,block.text(),sizes)
      doc=QTextDocument();doc.documentLayout().setPaintDevice(block);doc.setDocumentMargin(0);doc.setDefaultFont(block.font());doc.setHtml(block.text());doc.setTextWidth(block.contentsRect().width()-4)
      assert doc.size().height()<=block.contentsRect().height()-4,(style,width,height,block.text(),doc.size().height(),block.contentsRect().height())
