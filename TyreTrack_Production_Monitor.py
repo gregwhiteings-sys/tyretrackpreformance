@@ -3480,6 +3480,7 @@ class Main(QMainWindow):
         body.addWidget(tabs, 2)
         tabs.hide()
         settings_button = QPushButton("SHREDDER HOURS / OEE SETTINGS")
+        settings_button.setObjectName("adminSettingsButton")
         settings_button.setToolTip("Open admin tabs, including shredder meter readings and OEE settings.")
         def toggle_admin():
             if tabs.isVisible():

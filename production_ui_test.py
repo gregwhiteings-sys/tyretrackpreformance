@@ -144,7 +144,7 @@ w._confirm_admin_pin=lambda action:True
 shredder_button.click();app.processEvents()
 assert w.controls_tabs.isVisible() and not w.stats_scroll.isVisible()
 assert w.controls_tabs.currentWidget() is w.shredder_hours_tab_page
-admin_button=next(button for button in w.findChildren(QPushButton) if button.text()=="SHREDDER HOURS / OEE SETTINGS")
+admin_button=next(button for button in w.findChildren(QPushButton) if button.objectName()=="adminSettingsButton")
 admin_button.click();app.processEvents()
 assert not w.controls_tabs.isVisible() and w.stats_scroll.isVisible()
 w._confirm_admin_pin=lambda action:False
