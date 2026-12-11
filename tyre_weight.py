@@ -46,10 +46,10 @@ def class_weight_summary(rows):
     counts=value['counts'];weights=value['weights'];epu=value['epu']
     unknown=value['unknown']
     classes={
-        'passenger':dict(label='Passenger',count=counts['passenger'],kg=weights['passenger'],epu=epu['passenger'],kg_per_tyre=8,epu_per_tyre=1),
-        'suv':dict(label='SUV',count=counts['standard_suv'],kg=weights['standard_suv'],epu=epu['standard_suv'],kg_per_tyre=12,epu_per_tyre=1.5),
-        '4x4':dict(label='4x4 / ute',count=counts['4x4']+counts['heavy_4x4'],kg=weights['4x4']+weights['heavy_4x4'],epu=epu['4x4']+epu['heavy_4x4'],kg_per_tyre=16,epu_per_tyre=2),
-        'truck':dict(label='Full-size truck',count=counts['truck'],kg=weights['truck'],epu=epu['truck'],kg_per_tyre=45,epu_per_tyre=5),
+        'passenger':dict(label='Passenger',count=counts.get('passenger',0),kg=weights.get('passenger',0),epu=epu.get('passenger',0),kg_per_tyre=8,epu_per_tyre=1),
+        'suv':dict(label='SUV',count=counts.get('standard_suv',0),kg=weights.get('standard_suv',0),epu=epu.get('standard_suv',0),kg_per_tyre=12,epu_per_tyre=1.5),
+        '4x4':dict(label='4x4 / ute',count=counts.get('4x4',0)+counts.get('heavy_4x4',0),kg=weights.get('4x4',0)+weights.get('heavy_4x4',0),epu=epu.get('4x4',0)+epu.get('heavy_4x4',0),kg_per_tyre=16,epu_per_tyre=2),
+        'truck':dict(label='Full-size truck',count=counts.get('truck',0),kg=weights.get('truck',0),epu=epu.get('truck',0),kg_per_tyre=45,epu_per_tyre=5),
         'unknown':dict(label='Unclassified (passenger default)',count=unknown,kg=unknown*8,epu=float(unknown),kg_per_tyre=8,epu_per_tyre=1),
     }
     total_kg=value['total_kg']+unknown*8
