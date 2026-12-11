@@ -3085,7 +3085,7 @@ class Main(QMainWindow):
         counters_layout.addWidget(self.rail_heading)
         self.shredder_hours_shortcut=QPushButton("SHREDDER HOURS / OEE SETTINGS")
         self.shredder_hours_shortcut.setObjectName("shredderHoursShortcut")
-        self.shredder_hours_shortcut.setFixedHeight(30)
+        self.shredder_hours_shortcut.setFixedHeight(25)
         self.shredder_hours_shortcut.setToolTip("Enter checked shift-end meter readings and configure ideal tonnes/hour and planned breaks.")
         self.shredder_hours_shortcut.clicked.connect(self.open_machine_hours)
         counters_layout.addWidget(self.shredder_hours_shortcut)
