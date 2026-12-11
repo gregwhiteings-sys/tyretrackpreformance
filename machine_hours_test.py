@@ -23,8 +23,10 @@ with tempfile.TemporaryDirectory() as t:
  store.save('2026-11-21',995,'Saturday overtime',opening=990,now=now,planned_minutes=360)
  store.save_oee_settings(.1,60)
  weekend_oee=oee_for_day(store.rows(),db,'oak','2026-11-21',store.oee_settings(),now)
- assert weekend_oee['tyres']==2 and weekend_oee['planned_minutes']==360 and weekend_oee['quality']==1
- assert abs(weekend_oee['oee']-(.016/(.1*6)))<1e-9,weekend_oee
+ assert weekend_oee['oee'] is None and weekend_oee['status']=='Weekend excluded from OEE'
+ weekday_oee=oee_for_day([dict(day='2026-11-26',meter=1000,opening=991,checked=1,planned_minutes=665)],db,'oak','2026-11-26',store.oee_settings(),now)
+ assert weekday_oee['tyres']==5 and weekday_oee['planned_minutes']==665 and weekday_oee['quality']==1
+ assert abs(weekday_oee['oee']-(.04/(.1*(665/60))))<1e-9,weekday_oee
  for day,value in [('2026-11-26',996),('2026-11-26',1040),('2026-11-27',1010),('2026-11-21',6650),('2026-11-26',float('nan'))]:
   try:store.save(day,value,now=now)
   except ValueError:pass

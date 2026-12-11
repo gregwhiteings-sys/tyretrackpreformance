@@ -31,6 +31,7 @@ with DatabaseTemporaryDirectory() as folder:
  assert sum(x['count'] for x in r['activity'])==5
  assert all(x['state'] in ('activity','unobserved') for x in r['activity'])
  assert r['total']==5 and r['weight']['total_kg']==85 and r['weight']['total_epu']==10
+ assert r['oee']['expected_shifts']==1 and r['oee']['matched_shifts']==0
  assert r['weight']['weights']=={'passenger':24,'4x4':16,'truck':45}
  assert r['weight']['unknown']==0 and sum(s['count'] for s in r['slots'])==5
  from management_reports import class_summary_rows
@@ -62,6 +63,8 @@ with DatabaseTemporaryDirectory() as folder:
  assert sum(int(x['tyres']) for x in rows if x['record_type']=='ACTIVITY')==5
  assert sum(int(x['tyres']) for x in rows if x['record_type']=='HOURLY')==5
  assert sum(int(x['estimated_kg']) for x in rows if x['record_type']=='HOURLY')==85
+ six=next(x for x in rows if x['record_type']=='HOURLY' and x['start_brisbane']=='06:00')
+ assert float(six['estimated_tonnes_per_clock_hour'])==.085
  assert next(x for x in rows if x['record_type']=='WEEKDAY' and x['date']=='2026-10-30')['estimated_kg']=='85'
  assert sum(x['record_type']=='FOREIGN_ALERT' for x in rows)==1
  from PIL import Image
@@ -91,6 +94,7 @@ with DatabaseTemporaryDirectory() as folder:
  assert week['monthly_forecast']==r['monthly_forecast']
  assert 'MONTHLY PROJECTIONS' in ''.join(p.extract_text() for p in PdfReader(wp['pdf']).pages)
  assert week['total']==10 and sum(d['count'] for d in week['weekdays'])==10 and sum(s['count'] for s in week['slots'])==10
+ assert week['oee']['expected_shifts']==5 and week['oee']['matched_shifts']==0
  assert all(p.exists() and p.stat().st_size for p in wp.values())
  with closing(sqlite3.connect(db)) as con:assert con.execute('SELECT COUNT(*) FROM counts').fetchone()[0]==15
  print('PASS: production-only PDF/CSV/JSON reconciliation, kg/EPU/legacy counts, gaps/replies/trial alerts/footage, weekly and provisional reports; MIME attachments and SMTP failures mocked')

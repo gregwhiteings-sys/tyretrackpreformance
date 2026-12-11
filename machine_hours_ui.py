@@ -54,7 +54,8 @@ def open_hours(parent,root,counts_db,source):
     dialog.resize(min(940,screen.width()-40),min(660,screen.height()-60));layout=QVBoxLayout(dialog)
     info=QLabel('After each shift: select the date, enter TOTAL HOURS from the meter photo, attach photos, check and save. '
         'The previous checked reading supplies the opening reading. Rates use OAK counts; OEE includes all counts on the shift date, including overtime. '
-        'Weekday OEE uses 05:00–17:05 less configured breaks; weekend and extended overtime need planned minutes entered for that shift. '
+        'Weekday OEE uses 05:00–17:05 less configured breaks; weekend readings are retained for meter continuity but excluded from OEE. '
+        'Extended weekday overtime needs planned minutes entered for that shift. '
         'Class-based tonnes are estimates, and OEE quality is assumed to be 100% until rejects are recorded. '
         'The machine meter measures actual running time; these entries never change tyre counts.')
     info.setWordWrap(True);layout.addWidget(info)

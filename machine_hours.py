@@ -154,14 +154,36 @@ def recorded_all_day_output(db,source,day):
         except (ValueError,TypeError):continue
     return weight_totals(grouped,default_passenger=True)
 
+def recorded_out_of_shift_count(db,source,day):
+    d=date.fromisoformat(day)
+    if not Path(db).exists():return 0
+    start=datetime.combine(d,datetime.min.time(),BRISBANE);end=start+timedelta(days=1);count=0
+    with closing(sqlite3.connect(db,timeout=3)) as c:
+        epochs=[r[0] for r in c.execute('SELECT metric_utc FROM counts WHERE source=? AND metric_utc>=? AND metric_utc<?',(source,start.timestamp(),end.timestamp()))]
+        legacy=[r[0] for r in c.execute('SELECT ts FROM counts WHERE source=? AND metric_utc IS NULL AND substr(ts,1,10)=?',(source,d.isoformat()))]
+    for epoch in epochs:
+        stamp=datetime.fromtimestamp(epoch,BRISBANE);minute=stamp.hour*60+stamp.minute
+        if not (d.weekday()<5 and 300<=minute<1025):count+=1
+    for value in legacy:
+        try:
+            stamp=datetime.fromisoformat(value)
+            if stamp.tzinfo is None:stamp=stamp.replace(tzinfo=BRISBANE)
+            stamp=stamp.astimezone(BRISBANE);minute=stamp.hour*60+stamp.minute
+            if stamp.date()==d and not (d.weekday()<5 and 300<=minute<1025):count+=1
+        except (ValueError,TypeError,OverflowError,OSError):continue
+    return count
+
 def oee_for_day(rows,db,source,day,settings,now=None):
     """Shift OEE from checked meter time and EPU class-weight tonnes; quality is 100%."""
     d=date.fromisoformat(day);today=(now or brisbane_now()).astimezone(BRISBANE).date()
     checked={r['day']:r for r in rows if r['checked'] and r['meter'] is not None}
     closing=checked.get(day);output=recorded_all_day_output(db,source,day)
-    result=dict(day=day,status='OEE pending — checked shift meter reading required',tyres=output['total_count'],
+    overtime_count=recorded_out_of_shift_count(db,source,day)
+    result=dict(day=day,status='OEE pending — checked shift meter reading required',tyres=output['total_count'],out_of_shift_tyres=overtime_count,
                 estimated_tonnes=output['total_kg']/1000,running_hours=None,planned_hours=None,
                 availability=None,performance=None,quality=1.0,oee=None,planned_minutes=None)
+    if d.weekday()>=5:
+        result['status']='Weekend excluded from OEE';return result
     if d>today:return result
     if not closing:return result
     prior=previous_checked(day,rows)
@@ -174,11 +196,12 @@ def oee_for_day(rows,db,source,day,settings,now=None):
     result['running_hours']=run
     planned=closing.get('planned_minutes')
     if planned is None:
-        if d.weekday()>=5:
-            result['status']='OEE pending — enter planned overtime minutes';return result
         if settings.get('break_minutes') is None:
             result['status']='OEE pending — set planned break minutes in OEE settings';return result
-        planned=725-settings['break_minutes']
+        standard_planned=725-settings['break_minutes']
+        if d.weekday()>=5 or overtime_count>0 or run>standard_planned/60:
+            result['status']='OEE pending — enter planned overtime minutes';return result
+        planned=standard_planned
     if planned<=0:
         result['status']='OEE pending — planned time is fully covered by breaks';return result
     ideal=settings.get('ideal_tonnes_per_hour')
@@ -200,7 +223,7 @@ def report_oee(root,db,source,start,end,now=None):
     while day<=end.date():
         output=recorded_all_day_output(db,source,day.isoformat())
         has_reading=any(r['day']==day.isoformat() and r['checked'] for r in rows)
-        if day.weekday()>=5 and not has_reading and output['total_count']==0:
+        if day.weekday()>=5:
             day+=timedelta(days=1);continue
         items.append(oee_for_day(rows,db,source,day.isoformat(),settings,now));day+=timedelta(days=1)
     complete=[item for item in items if item['oee'] is not None]
