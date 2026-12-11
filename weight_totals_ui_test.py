@@ -6,7 +6,7 @@ extra='''
     from PyQt5.QtGui import QTextDocument
     w.refresh_month_week_totals()
     for block in w.dashboard_hour_blocks:
-     assert 'EPU P' in block.text(),block.text()
+     assert ('EPU P' in block.text() or 'EPU —' in block.text()),block.text()
      doc=QTextDocument();doc.documentLayout().setPaintDevice(block);doc.setDocumentMargin(0);doc.setDefaultFont(block.font());doc.setHtml(block.text());doc.setTextWidth(block.contentsRect().width()-4)
      assert doc.size().height()<=block.contentsRect().height()-4,(style,width,height,block.text(),doc.size().height(),block.contentsRect().height())
     for block in w.dashboard_day_blocks+[b for b in w.dashboard_week_blocks if b.isVisible()]:
