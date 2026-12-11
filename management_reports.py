@@ -217,6 +217,11 @@ def safe_csv(value):
 def write_csv(r,path):
     with Path(path).open('w',newline='',encoding='utf-8-sig') as f:
         w=csv.writer(f);w.writerow(['record_type','date','start_brisbane','end_brisbane','tyres','passenger','suv_4x4','truck','unclassified','estimated_kg','passenger_estimated_kg','suv_estimated_kg','4x4_estimated_kg','truck_estimated_kg','unclassified_estimated_kg','epu','details','estimated_tonnes','running_hours','tyres_per_running_hour','estimated_tonnes_per_running_hour','standard_suv','heavy_4x4','availability','performance','quality','oee','estimated_tonnes_per_clock_hour'])
+        def legacy_row(values):
+            # Older structured rows have total kg at index 9; keep them aligned
+            # with the newly added per-class estimated-kg columns.
+            values=list(values);values[10:10]=['']*5
+            w.writerow(values)
         def row(kind,date='',start='',end='',count='',types=None,details='',hours='',rate='',tonnes_rate='',clock_rate=''):
             types=types or {};v=totals(types);class_kg=class_weight_summary(types)['classes']
             w.writerow([safe_csv(x) for x in [kind,date,start,end,count,*[types.get(k,0) for k in KINDS],v['total_kg'],class_kg['passenger']['kg'],class_kg['suv']['kg'],class_kg['4x4']['kg'],class_kg['truck']['kg'],class_kg['unknown']['kg'],v['total_epu'],details,v['total_kg']/1000,hours,rate,tonnes_rate,types.get('standard_suv',0),types.get('heavy_4x4',0),'','','','',clock_rate]])
@@ -227,19 +232,19 @@ def write_csv(r,path):
         running=r.get('running_hours',{})
         for item in running.get('days',[]):
             # Structured fields report the same matched period as the human-readable summary.
-            w.writerow(['SHREDDER_SHIFT',item['day'],'','',item['tyres'],'','','','',item['estimated_kg'],'',safe_csv(item['status']),item['estimated_kg']/1000,item['hours'] if item['hours'] is not None else '',item['rate'] if item['rate'] is not None else '',item['tonnes_rate'] if item['tonnes_rate'] is not None else ''])
+            legacy_row(['SHREDDER_SHIFT',item['day'],'','',item['tyres'],'','','','',item['estimated_kg'],'',safe_csv(item['status']),item['estimated_kg']/1000,item['hours'] if item['hours'] is not None else '',item['rate'] if item['rate'] is not None else '',item['tonnes_rate'] if item['tonnes_rate'] is not None else ''])
         if running:
-            w.writerow(['SHREDDER_PERIOD',r['start'][:10],r['start'],r['end'],running['matched_tyres'],'','','','',running['matched_kg'],'',f"{running['matched_shifts']}/{running['expected_shifts']} shifts matched",running['matched_kg']/1000,*[running.get(k) if running.get(k) is not None else '' for k in ('running_hours','tyres_per_running_hour','tonnes_per_running_hour')]])
+            legacy_row(['SHREDDER_PERIOD',r['start'][:10],r['start'],r['end'],running['matched_tyres'],'','','','',running['matched_kg'],'',f"{running['matched_shifts']}/{running['expected_shifts']} shifts matched",running['matched_kg']/1000,*[running.get(k) if running.get(k) is not None else '' for k in ('running_hours','tyres_per_running_hour','tonnes_per_running_hour')]])
         oee=r.get('oee',{})
         if oee:
-            w.writerow(['OEE_PERIOD',r['start'][:10],r['start'],r['end'],'','','','','','', '',
+            legacy_row(['OEE_PERIOD',r['start'][:10],r['start'],r['end'],'','','','','','', '',
                 safe_csv(f"{oee['matched_shifts']}/{oee['expected_shifts']} shifts; ideal {oee.get('ideal_tonnes_per_hour') or 'unset'} t/h; breaks {oee.get('break_minutes') if oee.get('break_minutes') is not None else 'unset'} min"),
                 oee.get('estimated_tonnes') if oee.get('estimated_tonnes') is not None else '',oee.get('running_hours') if oee.get('running_hours') is not None else '',
                 '', '', '',oee.get('availability') if oee.get('availability') is not None else '',
                 oee.get('performance') if oee.get('performance') is not None else '',
                 oee.get('quality') if oee.get('quality') is not None else '',oee.get('oee') if oee.get('oee') is not None else ''])
             for item in oee.get('days',[]):
-                w.writerow(['OEE_SHIFT',item['day'],'','',item['tyres'],'','','','','','',safe_csv(item['status']),item['estimated_tonnes'],
+                legacy_row(['OEE_SHIFT',item['day'],'','',item['tyres'],'','','','','','',safe_csv(item['status']),item['estimated_tonnes'],
                     item['running_hours'] if item['running_hours'] is not None else '', '', '', '',
                     item['availability'] if item['availability'] is not None else '',item['performance'] if item['performance'] is not None else '',
                     item['quality'] if item['quality'] is not None else '',item['oee'] if item['oee'] is not None else ''])
@@ -250,7 +255,7 @@ def write_csv(r,path):
         from monthly_forecast import forecast_text
         for period,projection in r.get('production_projections',{'month':r.get('monthly_forecast')}).items():
             if projection:
-                w.writerow([period.upper()+'LY_PROJECTION' if period=='month' else period.upper()+'_PROJECTION',r['as_of'][:10],'','',projection['projected_tyres'] if projection['ready'] else '', '', '', '', '', round(projection['projected_tonnes']*1000,2) if projection['ready'] else '', '', safe_csv(forecast_text(projection)),projection['projected_tonnes'] if projection['ready'] else '', '', '', ''])
+                legacy_row([period.upper()+'LY_PROJECTION' if period=='month' else period.upper()+'_PROJECTION',r['as_of'][:10],'','',projection['projected_tyres'] if projection['ready'] else '', '', '', '', '', round(projection['projected_tonnes']*1000,2) if projection['ready'] else '', '', safe_csv(forecast_text(projection)),projection['projected_tonnes'] if projection['ready'] else '', '', '', ''])
         for s in r['slots']:
             weight=class_weight_summary(s['types'])
             c=weight['classes']
