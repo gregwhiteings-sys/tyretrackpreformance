@@ -280,7 +280,7 @@ def latest(root,db,source,now=None):
         oee=result['oee'];run=oee.get('running_hours')
         # Dashboard shift throughput follows the same all-day count/weight scope
         # as OEE, so overtime and weekend production remain visible.
-        if run and run>0:
+        if oee.get('oee') is not None and run and run>0:
             result.update(hours=run,tyres=oee['tyres'],rate=oee['tyres']/run,
                 tonnes=oee['estimated_tonnes'],tonnes_rate=oee['estimated_tonnes']/run if oee['tyres'] else None)
     else:result['oee']=dict(status='OEE pending — add a checked shift-end meter reading',oee=None)

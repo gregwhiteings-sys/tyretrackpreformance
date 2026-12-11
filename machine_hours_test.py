@@ -15,7 +15,8 @@ with tempfile.TemporaryDirectory() as t:
  before=hashlib.sha256(db.read_bytes()).hexdigest()
  store.save('2026-11-25',1000.0,now=now);assert latest(store.root,db,'oak',now)['hours'] is None
  store.save('2026-11-26',1009.7,now=now);r=latest(store.root,db,'oak',now)
- assert r['hours']==9.7 and r['tyres']==5 and abs(r['rate']-5/9.7)<1e-9,r
+ assert r['hours']==9.7 and r['tyres']==3 and abs(r['rate']-3/9.7)<1e-9,r
+ assert r['oee']['tyres']==5 and r['oee']['out_of_shift_tyres']==2
  assert recorded_tyres(db,'oak','2026-11-26',now.replace(hour=7))==1
  assert recorded_tyres(db,'oak','2026-11-27',now) is None
  assert previous_shift('2026-11-23')=='2026-11-20'
