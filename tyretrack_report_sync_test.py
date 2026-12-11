@@ -11,6 +11,7 @@ import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import tyre_weight
 
 SOURCE = Path(__file__).with_name('TyreTrack_Production_Monitor.py')
 code = SOURCE.read_text(encoding='utf-8')
@@ -26,6 +27,7 @@ namespace = {
     'datetime': datetime,
     'timedelta': timedelta,
     'timezone': timezone,
+    'tyre_weight': tyre_weight,
     'OAK_NAME': 'OAK-D S2 PoE / CAT5',
 }
 exec(compile(ast.Module(body=selected, type_ignores=[]), str(SOURCE), 'exec'), namespace)
@@ -74,6 +76,7 @@ try:
     check('Report matches database hourly count', 'OAK HOURLY TOTAL: 3' in body)
     check('Report matches database daily count', 'OAK DAILY TOTAL: 3' in body)
     check('Report includes hourly and daily breakdowns', body.count('Passenger: 1') == 2)
+    check('Hourly EPU weights appear in the report', 'HOURLY EPU WEIGHT BY CLASS:' in body and 'TOTAL EPU WEIGHT' in body)
     check('Hourly flow rate uses elapsed period', 'AVERAGE FLOW: 0.05 tyres/min' in body)
     check('Brisbane timezone stated', 'Brisbane time' in body)
     r2 = namespace['production_report_counts'](at(12, 6), at(12, 7))
