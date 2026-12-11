@@ -3278,7 +3278,7 @@ class Main(QMainWindow):
             label=PeriodWeightLabel(f"{index+5:02d}:00–{end}\n—")
             label.setAlignment(Qt.AlignCenter)
             label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
-            label.setMinimumWidth(0);label.setFixedHeight(72)
+            label.setMinimumWidth(0);label.setFixedHeight(74)
             label.setStyleSheet("background:#252d33;border:1px solid #56636d;border-radius:6px;color:#b8c1c8;font-size:12px;")
             blocks.addWidget(label,0,index);blocks.setColumnStretch(index,1)
             self.dashboard_hour_blocks.append(label)
@@ -6718,7 +6718,7 @@ class Main(QMainWindow):
             )
         self.hourly_strip.setFixedHeight(96 if expanded else 76)
         for block in self.dashboard_hour_blocks:
-            block.setFixedHeight(72 if expanded else 54)
+            block.setFixedHeight(74 if expanded else 56)
         self.weekday_strip.setFixedHeight(92 if expanded else 68 if tight else 72)
         for block in self.dashboard_day_blocks:
             block.setFixedHeight(72 if expanded else 48 if tight else 52)

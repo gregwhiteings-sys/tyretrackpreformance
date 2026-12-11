@@ -95,11 +95,22 @@ def collect(db,source,now=None,weekly=False,incidents_dir=None,recordings_dir=No
     for index in range(13):
         a=start.replace(hour=5)+timedelta(hours=index);b=min(a+timedelta(hours=1),a.replace(hour=17,minute=5))
         selected=[kind for t,kind in events if a.time()<=t.time()<b.time()]
-        # Weekly columns aggregate corresponding clock hours across the weekdays.
+        # Estimate tonnes/hour from existing hourly class counts. Break clock
+        # times are not stored, so break subtraction is applied to shift OEE.
         if weekly:
-            elapsed=sum(max(0,(min(b+timedelta(days=i),end)-(a+timedelta(days=i))).total_seconds()/60) for i in range(5))
-        else:elapsed=(b-a).total_seconds()/60
-        slots.append(dict(start=a.strftime('%H:%M'),end=b.strftime('%H:%M'),count=len(selected),types=dict(Counter(selected)),minutes=elapsed,completed=end>=b))
+            elapsed=0.;expected=0.
+            for i in range(5):
+                low=a+timedelta(days=i);high=b+timedelta(days=i);close_day=low.replace(hour=17,minute=5)
+                expected+=(high-low).total_seconds()/60
+                elapsed+=max(0,(min(high,close_day,end)-low).total_seconds()/60)
+            completed=elapsed>=expected
+        else:
+            elapsed=max(0,(min(b,end)-a).total_seconds()/60);completed=end>=b
+        type_counts=dict(Counter(selected));slot_weight=class_weight_summary(type_counts)
+        rate=slot_weight['total_kg']/1000/(elapsed/60) if elapsed>0 else None
+        slots.append(dict(start=a.strftime('%H:%M'),end=b.strftime('%H:%M'),count=len(selected),types=type_counts,
+            minutes=elapsed,elapsed_minutes=elapsed,estimated_tonnes=slot_weight['total_kg']/1000,
+            estimated_tonnes_per_clock_hour=rate,completed=completed))
     completed=[s for s in slots if s['completed']];best=max(completed,key=lambda s:s['count']) if completed else None
     # No-count periods are observed count gaps; camera/conveyor availability is unknown.
     gaps=[];minutes=0
@@ -133,9 +144,13 @@ def collect(db,source,now=None,weekly=False,incidents_dir=None,recordings_dir=No
             activity.extend(activity_bins(events,a,b,read_observations(Path(db).parent/'system_health',a,b)))
     from machine_hours import report_running_hours
     running_hours=report_running_hours(Path(db).parent/'machine_hours',events,start,end,now)
+    from machine_hours import report_oee
+    # Weekday OEE covers the entire Brisbane date, including overtime after
+    # 17:05. Saturday/Sunday output is intentionally excluded from OEE.
+    oee=report_oee(Path(db).parent/'machine_hours',db,source,start,now,now)
     complete=now>=close and (weekly or now.weekday()<5)
     delta=((len(events)-len(previous))/len(previous)*100) if complete and previous else None
-    return dict(running_hours=running_hours,automatic_overlap_added=len(auto_overlap),overlap_adjustments=adjustments,adjustment_error=adjustment_error,confirmed_missed=confirmed_missed,
+    return dict(oee=oee,running_hours=running_hours,automatic_overlap_added=len(auto_overlap),overlap_adjustments=adjustments,adjustment_error=adjustment_error,confirmed_missed=confirmed_missed,
         reviewed_total=None if adjustment_error else len(events)+confirmed_missed,activity=activity,production_projections=production_projections,monthly_forecast=monthly_forecast,weekly=weekly,source=source,start=start.isoformat(),end=end.isoformat(),as_of=now.isoformat(),complete=complete,
         total=len(events),types=dict(kinds),weight=weight,slots=slots,weekdays=weekdays,best=best,
         average_hour=len(events)*60/minutes if minutes else 0,flow_minute=len(events)/minutes if minutes else 0,
@@ -156,6 +171,9 @@ def commentary(r):
     pending=sum(x['status']!='COMPLETED' for x in r['supervisors'])
     text+=f" {len(r['no_count_gaps'])} count {'gap' if len(r['no_count_gaps'])==1 else 'gaps'} of 10+ minutes; {pending} supervisor {'response' if pending==1 else 'responses'} outstanding."
     from machine_hours import running_hours_text
+    oee=r.get('oee',{});value=oee.get('oee')
+    if value is None:text+=' OEE pending checked meter/settings coverage.'
+    else:text+=f" OEE {value:.1%} over {oee['matched_shifts']}/{oee['expected_shifts']} checked shifts, with quality assumed 100%."
     return text+' '+running_hours_text(r.get('running_hours'))
 
 def report_classes(r):
@@ -198,10 +216,10 @@ def safe_csv(value):
 
 def write_csv(r,path):
     with Path(path).open('w',newline='',encoding='utf-8-sig') as f:
-        w=csv.writer(f);w.writerow(['record_type','date','start_brisbane','end_brisbane','tyres','passenger','suv_4x4','truck','unclassified','estimated_kg','epu','details','estimated_tonnes','running_hours','tyres_per_running_hour','estimated_tonnes_per_running_hour','standard_suv','heavy_4x4'])
-        def row(kind,date='',start='',end='',count='',types=None,details='',hours='',rate='',tonnes_rate=''):
+        w=csv.writer(f);w.writerow(['record_type','date','start_brisbane','end_brisbane','tyres','passenger','suv_4x4','truck','unclassified','estimated_kg','epu','details','estimated_tonnes','running_hours','tyres_per_running_hour','estimated_tonnes_per_running_hour','standard_suv','heavy_4x4','availability','performance','quality','oee','estimated_tonnes_per_clock_hour'])
+        def row(kind,date='',start='',end='',count='',types=None,details='',hours='',rate='',tonnes_rate='',clock_rate=''):
             types=types or {};v=totals(types)
-            w.writerow([safe_csv(x) for x in [kind,date,start,end,count,*[types.get(k,0) for k in KINDS],v['total_kg'],v['total_epu'],details,v['total_kg']/1000,hours,rate,tonnes_rate,types.get('standard_suv',0),types.get('heavy_4x4',0)]])
+            w.writerow([safe_csv(x) for x in [kind,date,start,end,count,*[types.get(k,0) for k in KINDS],v['total_kg'],v['total_epu'],details,v['total_kg']/1000,hours,rate,tonnes_rate,types.get('standard_suv',0),types.get('heavy_4x4',0),'','','','',clock_rate]])
         row('PERIOD_TOTAL',r['start'][:10],r['start'],r['end'],r['total'],r['types'],'Estimated class weights; Brisbane UTC+10. '+commentary(r))
         for key,label,_ in report_classes(r):
             values=totals(r['types'],default_passenger=True)
@@ -212,6 +230,19 @@ def write_csv(r,path):
             w.writerow(['SHREDDER_SHIFT',item['day'],'','',item['tyres'],'','','','',item['estimated_kg'],'',safe_csv(item['status']),item['estimated_kg']/1000,item['hours'] if item['hours'] is not None else '',item['rate'] if item['rate'] is not None else '',item['tonnes_rate'] if item['tonnes_rate'] is not None else ''])
         if running:
             w.writerow(['SHREDDER_PERIOD',r['start'][:10],r['start'],r['end'],running['matched_tyres'],'','','','',running['matched_kg'],'',f"{running['matched_shifts']}/{running['expected_shifts']} shifts matched",running['matched_kg']/1000,*[running.get(k) if running.get(k) is not None else '' for k in ('running_hours','tyres_per_running_hour','tonnes_per_running_hour')]])
+        oee=r.get('oee',{})
+        if oee:
+            w.writerow(['OEE_PERIOD',r['start'][:10],r['start'],r['end'],'','','','','','', '',
+                safe_csv(f"{oee['matched_shifts']}/{oee['expected_shifts']} shifts; ideal {oee.get('ideal_tonnes_per_hour') or 'unset'} t/h; breaks {oee.get('break_minutes') if oee.get('break_minutes') is not None else 'unset'} min"),
+                oee.get('estimated_tonnes') if oee.get('estimated_tonnes') is not None else '',oee.get('running_hours') if oee.get('running_hours') is not None else '',
+                '', '', '',oee.get('availability') if oee.get('availability') is not None else '',
+                oee.get('performance') if oee.get('performance') is not None else '',
+                oee.get('quality') if oee.get('quality') is not None else '',oee.get('oee') if oee.get('oee') is not None else ''])
+            for item in oee.get('days',[]):
+                w.writerow(['OEE_SHIFT',item['day'],'','',item['tyres'],'','','','','','',safe_csv(item['status']),item['estimated_tonnes'],
+                    item['running_hours'] if item['running_hours'] is not None else '', '', '', '',
+                    item['availability'] if item['availability'] is not None else '',item['performance'] if item['performance'] is not None else '',
+                    item['quality'] if item['quality'] is not None else '',item['oee'] if item['oee'] is not None else ''])
         for a in r.get('overlap_adjustments',[]):
             row('CONFIRMED_MISSED',start=a['stamp'],count=a['quantity'],types={a['tyre_type']:a['quantity']},details=f"Review {a['id']}; revision {a['revision']}; {a['reviewer']}; {a['notes']}")
         row('AUTOMATIC_OVERLAP_INCLUDED',r['start'][:10],count=r.get('automatic_overlap_added',0),details='Already included in PERIOD_TOTAL; Overlap correction assumes two tyres, adds one tyre using the passenger weight default. Do not add again.')
@@ -226,7 +257,8 @@ def write_csv(r,path):
             details=(f"EPU kg by class: Passenger {c['passenger']['kg']:,}; SUV {c['suv']['kg']:,}; "
                      f"4x4/ute {c['4x4']['kg']:,}; full-size truck {c['truck']['kg']:,}; "
                      f"unclassified passenger default {c['unknown']['kg']:,}. EPU total {weight['total_epu']:g}.")
-            row('HOURLY',r['start'][:10],s['start'],s['end'],s['count'],s['types'],details=details)
+            row('HOURLY',r['start'][:10],s['start'],s['end'],s['count'],s['types'],details=details,
+                clock_rate=s['estimated_tonnes_per_clock_hour'] if s['estimated_tonnes_per_clock_hour'] is not None else '')
         for d in r['weekdays']:row('WEEKDAY',d['date'],count='' if d['future'] else d['count'],types=d['types'],details='Upcoming' if d['future'] else 'Production total')
         for slot in r.get('activity',[]):row('ACTIVITY',start=slot['start'],end=slot['end'],count=slot['count'],details=slot['state']+'; no-count periods do not establish conveyor downtime')
         for g in r['no_count_gaps']:row('NO_COUNT_GAP',start=g['start'],end=g['end'],details=f"{g['minutes']:.1f} minutes; conveyor/camera availability not inferred")
@@ -337,12 +369,13 @@ def write_pdf(r,path,logo=None):
     tiles=[]
     for a in (0,3):tiles.append([Paragraph(f'<font size="7" color="#526779">{label}</font><br/><font name="BriefBold" size="17" color="#008b85">{value}</font>',ParagraphStyle(name='KPI',parent=styles['BriefBody'],leading=22)) for label,value in kpis[a:a+3]])
     t=Table(tiles,colWidths=[width/3]*3);t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#edf5f8')),('BOX',(0,0),(-1,-1),.5,colors.HexColor('#d6e2e9')),('TOPPADDING',(0,0),(-1,-1),9),('BOTTOMPADDING',(0,0),(-1,-1),8)]));story +=[t,Spacer(1,9),p(commentary(r)),heading('Hourly production'+(' - combined clock hours' if r['weekly'] else '')),Bars([s['start'][:2] for s in r['slots']],[s['count'] for s in r['slots']]),heading('Monday-Friday production'),Bars([d['label'] for d in r['weekdays']],[None if d['future'] else d['count'] for d in r['weekdays']],h=99),heading('Tyre classifications'),Mix(),p(CLASS_WEIGHT_NOTE),PageBreak(),heading('Estimated weight by tyre class'),Mix(weight=True),p('Weight share uses kilograms, not tyre counts. '+CLASS_WEIGHT_NOTE),p(f"Automatic overlap corrections included in recorded total: +{r.get('automatic_overlap_added',0)} (passenger weight default; assumes two tyres per overlap)."),heading('Production detail')]
-    rows=[['Brisbane slot','Tyres','Passenger n / kg','SUV n / kg','4x4 n / kg','Full truck n / kg','Other n / kg','EPU kg total']]
+    rows=[['Brisbane slot','Tyres','Passenger n / kg','SUV n / kg','4x4 n / kg','Full truck n / kg','Other n / kg','EPU kg total','Est. t/clock h']]
     for s in r['slots']:
         weight=class_weight_summary(s['types']);c=weight['classes']
         cell=lambda item:f"{item['count']:,} / {item['kg']:,}"
-        rows.append([s['start']+'-'+s['end'],f"{s['count']:,}",cell(c['passenger']),cell(c['suv']),cell(c['4x4']),cell(c['truck']),cell(c['unknown']),f"{weight['total_kg']:,}"])
-    story +=[heading('Hourly EPU weight by class'),p('Counts are multiplied by the EPU class weights shown in the report notes; these are not scale readings.'),table(rows,[width*.14,width*.07,width*.14,width*.13,width*.13,width*.14,width*.14,width*.11]),p(f"Average flow: {r['flow_minute']:.2f} tyres/min | Best completed-slot flow: {r['peak_flow']:.2f} tyres/min"),p(f"Best day: {r['best_day'][0] or 'No history'} | Previous {'week' if r['weekly'] else 'working day'} ({r['previous_label']}): {r['previous_total']:,} tyres"),heading('No-count review and supervisor responses'),p(f"{len(r['no_count_gaps'])} count {'gap' if len(r['no_count_gaps'])==1 else 'gaps'} of 10+ minutes ({sum(g['minutes'] for g in r['no_count_gaps']):.1f} minutes combined). A count gap does not establish conveyor stoppage or camera availability.")]
+        t_rate=s['estimated_tonnes_per_clock_hour']
+        rows.append([s['start']+'-'+s['end'],f"{s['count']:,}",cell(c['passenger']),cell(c['suv']),cell(c['4x4']),cell(c['truck']),cell(c['unknown']),f"{weight['total_kg']:,}",'Pending' if t_rate is None else f'{t_rate:.3f}'])
+    story +=[heading('Hourly EPU weight by class'),p('Counts are multiplied by the EPU class weights shown in the report notes; these are not scale readings. Estimated tonnes/hour is calculated automatically from each hour’s existing tyre counts and the observed scheduled clock time. Breaks are removed from shift OEE; their clock hour is not tracked.'),table(rows,[width*.12,width*.06,width*.12,width*.11,width*.11,width*.12,width*.11,width*.10,width*.15]),p(f"Average flow: {r['flow_minute']:.2f} tyres/min | Best completed-slot flow: {r['peak_flow']:.2f} tyres/min"),p(f"Best day: {r['best_day'][0] or 'No history'} | Previous {'week' if r['weekly'] else 'working day'} ({r['previous_label']}): {r['previous_total']:,} tyres"),heading('No-count review and supervisor responses'),p(f"{len(r['no_count_gaps'])} count {'gap' if len(r['no_count_gaps'])==1 else 'gaps'} of 10+ minutes ({sum(g['minutes'] for g in r['no_count_gaps']):.1f} minutes combined). A count gap does not establish conveyor stoppage or camera availability.")]
     running=r.get('running_hours',{})
     if running:
         from machine_hours import running_hours_text
@@ -356,6 +389,20 @@ def write_pdf(r,path,logo=None):
         if running['average_running_hours_per_shift'] is not None:
             story.append(p(f"Average per matched shift: {running['average_running_hours_per_shift']:.2f} running hours; {running['average_tyres_per_shift']:,.1f} tyres; {('unavailable' if running['average_tonnes_per_shift'] is None else format(running['average_tonnes_per_shift'], ',.3f'))} estimated tonnes. Weekly throughput is total matched output divided by total matched running hours, not the mean of daily rates."))
         story.append(p('Checked closing meter less opening/prior working-shift meter. Missing or unchecked readings and unfinished shifts are not treated as zero. No-count gaps are not running-hour measurements.'))
+    oee=r.get('oee',{})
+    if oee:
+        story.append(heading('Overall equipment effectiveness (OEE)'))
+        story.append(p('OEE uses class-based EPU weight estimates, not scale measurements. Quality is assumed to be 100% because rejects are not recorded. Availability uses checked meter run hours divided by planned production time; standard weekdays use 05:00–17:05 less configured breaks. Weekday overtime requires planned minutes in the shift record. Weekends are excluded from OEE.'))
+        pct=lambda n:'Pending' if n is None else f'{n:.1%}'
+        story.append(table([['OEE','Availability','Performance','Quality','Ideal t/h','Breaks','Matched shifts'],
+            [pct(oee.get('oee')),pct(oee.get('availability')),pct(oee.get('performance')),pct(oee.get('quality')),
+             'Unset' if oee.get('ideal_tonnes_per_hour') is None else f"{oee['ideal_tonnes_per_hour']:.3f}",('Unset' if oee.get('break_minutes') is None else str(oee['break_minutes'])+' min'),f"{oee['matched_shifts']}/{oee['expected_shifts']}"]],
+            [width*.15,width*.15,width*.15,width*.12,width*.14,width*.13,width*.16]))
+        details=[['Shift date','OEE','Availability','Performance','Quality','Est. tonnes','Status']]
+        for item in oee.get('days',[]):
+            details.append([item['day'],pct(item['oee']),pct(item['availability']),pct(item['performance']),pct(item['quality']),
+                f"{item['estimated_tonnes']:.3f}",item['status']])
+        if len(details)>1:story.append(table(details,[width*.14,width*.11,width*.14,width*.14,width*.11,width*.14,width*.22]))
     story += [heading('Daily production weight'),table([['Date','Tyres','Estimated kg','Estimated tonnes']]+[[x['date'],'Upcoming' if x['future'] else x['count'],'—' if x['future'] else totals(x['types'])['total_kg'],'—' if x['future'] else f"{totals(x['types'])['total_kg']/1000:,.3f}"] for x in r['weekdays']],[width*.28,width*.2,width*.26,width*.26])]
     if r.get('activity'):
         story += [heading('Production activity timeline'),p('Green/activity: counts recorded. No counts observed: telemetry exists but no tyres counted. Camera issue: stale preview observed. Unobserved: no health history available. None establishes the reason for conveyor downtime.'),table([['Brisbane period','Tyres','Observation']]+[[slot['start'][:10]+' '+slot['start'][11:16]+'–'+slot['end'][11:16],slot['count'],slot['state']] for slot in r['activity']],[width*.45,width*.15,width*.40])]
