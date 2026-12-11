@@ -11,14 +11,17 @@ from hourly_dashboard import brisbane_now
 from review_cards import FitLabel
 
 class HoursPanel(QFrame):
-    def __init__(self,callback,parent=None):
-        super().__init__(parent);self.setObjectName('machineHoursPanel');self.setFixedHeight(166)
+    def __init__(self,callback,parent=None,root=None,on_saved=None):
+        super().__init__(parent);self.setObjectName('machineHoursPanel');self.setFixedHeight(270)
         self.setStyleSheet('QFrame#machineHoursPanel {background:#17262b;border:1px solid #587078;border-radius:6px;}')
+        self.entry_store=HoursStore(root) if root is not None else None
+        self.on_saved=on_saved
+        self._meter_image_path=None
         outer=QVBoxLayout(self);outer.setContentsMargins(8,5,8,5);outer.setSpacing(2)
-        head=QHBoxLayout();self.title=FitLabel('SHREDDER PERFORMANCE · SHIFT-END READINGS')
+        head=QHBoxLayout();self.title=FitLabel('SHREDDER PERFORMANCE · DAILY METER ENTRY')
         self.title.setStyleSheet('color:#f1c568;font:800 12px "Segoe UI";');head.addWidget(self.title,1)
-        self.button=QPushButton('Enter meter reading');self.button.setToolTip('Enter the checked cumulative TOTAL HOURS reading from the shredder meter.');self.button.setFixedHeight(25)
-        self.button.setStyleSheet('font:700 12px "Segoe UI";padding:2px 8px;');self.button.clicked.connect(callback);head.addWidget(self.button)
+        self.button=QPushButton('Photos / history / reset');self.button.setToolTip('Open detailed meter history, photo and reset entry.');self.button.setFixedHeight(25)
+        self.button.setStyleSheet('font:700 11px "Segoe UI";padding:2px 6px;');self.button.clicked.connect(callback);head.addWidget(self.button)
         outer.addLayout(head);row=QHBoxLayout();self.values={}
         for key,name in [('hours','ACTUAL RUNNING HOURS'),('tyres','RECORDED TYRES'),('rate','TYRES / RUNNING HOUR'),('tonnes_rate','EST. TONNES / RUNNING HOUR'),('month_tonnes_rate','MONTH AVG. EST. TONNES / RUN HOUR')]:
             if key=='tonnes_rate':outer.addLayout(row);row=QHBoxLayout()
@@ -26,8 +29,86 @@ class HoursPanel(QFrame):
             layout=QVBoxLayout(box);layout.setContentsMargins(4,0,4,0);layout.setSpacing(0)
             title=FitLabel(name);title.setStyleSheet('color:#c9e5ef;font:700 12px "Segoe UI";');layout.addWidget(title)
             value=FitLabel('—');value.setStyleSheet('color:#57e5ca;font:700 24px "Segoe UI";');layout.addWidget(value);self.values[key]=value;row.addWidget(box,1)
-        outer.addLayout(row);self.note=FitLabel('Add a checked shift-end meter reading')
-        self.note.setStyleSheet('color:#c9e5ef;font:700 12px "Segoe UI";');outer.addWidget(self.note)
+        outer.addLayout(row);self.note=FitLabel('Running hours = this closing meter reading minus the previous checked reading.')
+        self.note.setStyleSheet('color:#c9e5ef;font:700 11px "Segoe UI";');outer.addWidget(self.note)
+        entry_title=FitLabel('ENTER THE SHREDDER METER READING HERE')
+        entry_title.setStyleSheet('color:#f1c568;font:900 12px "Segoe UI";');outer.addWidget(entry_title)
+        date_row=QHBoxLayout();date_row.setSpacing(6)
+        date_row.addWidget(QLabel('Shift date'))
+        today=brisbane_now().date();self.entry_date=QDateEdit();self.entry_date.setObjectName('meterEntryDate')
+        self.entry_date.setCalendarPopup(True);self.entry_date.setDisplayFormat('yyyy-MM-dd')
+        self.entry_date.setDate(QDate(today.year,today.month,today.day));self.entry_date.setMaximumDate(self.entry_date.date());self.entry_date.setFixedWidth(118)
+        date_row.addWidget(self.entry_date)
+        date_row.addWidget(QLabel('Cumulative TOTAL HOURS'))
+        self.entry_meter=QDoubleSpinBox();self.entry_meter.setObjectName('meterEntryValue')
+        self.entry_meter.setDecimals(1);self.entry_meter.setRange(0,10000000);self.entry_meter.setSingleStep(.1);self.entry_meter.setFixedWidth(138)
+        self.entry_meter.setToolTip('Type the cumulative total shown on the shredder running-hours meter.')
+        date_row.addWidget(self.entry_meter);date_row.addStretch(1);outer.addLayout(date_row)
+        action_row=QHBoxLayout();action_row.setSpacing(6)
+        self.upload_meter_image=QPushButton('Upload meter image');self.upload_meter_image.setObjectName('uploadMeterImage')
+        self.upload_meter_image.setToolTip('Attach a photo of the shredder hour meter as evidence.')
+        self.upload_meter_image.clicked.connect(self._choose_meter_image);action_row.addWidget(self.upload_meter_image)
+        self.meter_image_name=FitLabel('No image selected');self.meter_image_name.setStyleSheet('color:#c9e5ef;font:600 10px "Segoe UI";');action_row.addWidget(self.meter_image_name,1)
+        self.photo_only=QCheckBox('Photo only · number pending');self.photo_only.setObjectName('meterPhotoOnly')
+        self.photo_only.setToolTip('Save the meter photo now, then enter and check the number later to calculate running hours.')
+        self.photo_only.toggled.connect(self._set_photo_only);action_row.addWidget(self.photo_only)
+        self.reading_checked=QCheckBox('Number checked');self.reading_checked.setObjectName('meterReadingChecked')
+        self.reading_checked.setToolTip('Confirm the typed meter value matches the meter display.')
+        action_row.addWidget(self.reading_checked)
+        self.save_meter_button=QPushButton('Save meter entry');self.save_meter_button.setObjectName('saveMeterEntry')
+        self.save_meter_button.setFixedHeight(28);self.save_meter_button.clicked.connect(self._save_inline_entry);action_row.addWidget(self.save_meter_button)
+        outer.addLayout(action_row)
+        self.entry_status=FitLabel('Type a number, or upload a meter image and save it pending verification.')
+        self.entry_status.setStyleSheet('color:#a9c9d2;font:600 10px "Segoe UI";');outer.addWidget(self.entry_status)
+        self.entry_date.dateChanged.connect(self._load_inline_entry)
+        self._load_inline_entry()
+    def _choose_meter_image(self):
+        path,_=QFileDialog.getOpenFileName(self,'Select shredder hour-meter image','','Images (*.jpg *.jpeg *.png *.webp)')
+        if path:
+            self._meter_image_path=Path(path)
+            self.meter_image_name.setText(self._meter_image_path.name)
+    def _set_photo_only(self,photo_only):
+        self.entry_meter.setEnabled(not photo_only)
+        self.reading_checked.setEnabled(not photo_only)
+    def _load_inline_entry(self,*_):
+        if self.entry_store is None:return
+        day=self.entry_date.date().toString('yyyy-MM-dd');rows=self.entry_store.rows()
+        record=next((r for r in rows if r['day']==day),{})
+        previous=previous_checked(day,rows)
+        value=record.get('meter')
+        if value is None and previous:value=previous.get('meter')
+        self.entry_meter.setValue(float(value or 0))
+        self.reading_checked.setChecked(bool(record.get('checked')))
+        self.note.setText(f"Previous checked meter: {previous['meter']:,.1f} TOTAL HOURS" if previous else 'No previous checked meter. First entry will be a baseline; running hours calculate from the next checked reading.')
+    def _save_inline_entry(self):
+        if self.entry_store is None:
+            self.entry_status.setText('Meter storage is not configured.')
+            return
+        day=self.entry_date.date().toString('yyyy-MM-dd')
+        try:
+            if self.photo_only.isChecked():
+                if self._meter_image_path is None:
+                    self.entry_status.setText('Choose the meter image first. The photo will be saved pending a number.')
+                    return
+                self.entry_store.attach(day,[self._meter_image_path])
+                self.entry_status.setText('Meter image saved as pending. Enter and check its TOTAL HOURS value to calculate running hours.')
+                self._meter_image_path=None;self.meter_image_name.setText('No image selected')
+            else:
+                if not self.reading_checked.isChecked():
+                    self.entry_status.setText('Check “Number checked” after confirming the value on the meter.')
+                    return
+                rows=self.entry_store.rows();previous=previous_checked(day,rows)
+                if self._meter_image_path is not None:self.entry_store.attach(day,[self._meter_image_path])
+                self.entry_store.save(day,self.entry_meter.value(),notes='Meter number checked in shredder admin panel')
+                if previous:
+                    self.entry_status.setText(f"Saved. Running hours since {previous['day']}: {self.entry_meter.value()-previous['meter']:.1f} h.")
+                else:
+                    self.entry_status.setText('Baseline saved. Actual running hours will calculate from the next checked meter reading.')
+                self.reading_checked.setChecked(False);self._meter_image_path=None;self.meter_image_name.setText('No image selected')
+                if self.on_saved:self.on_saved()
+                self._load_inline_entry()
+        except Exception as exc:
+            self.entry_status.setText(str(exc))
     def show_result(self,data):
         data=data or {};day=data.get('day')
         self.title.setText('SHREDDER · LAST COMPLETED SHIFT · '+day if day else 'SHREDDER PERFORMANCE · SHIFT-END READINGS')

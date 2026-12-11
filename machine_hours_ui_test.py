@@ -7,13 +7,15 @@ from PyQt5.QtWidgets import QApplication,QDialog,QDateEdit,QDoubleSpinBox,QCheck
 from machine_hours_ui import HoursPanel,open_hours
 from machine_hours import HoursStore
 app=QApplication.instance() or QApplication([])
-host=QWidget();layout=QVBoxLayout(host);panel=HoursPanel(lambda:None);layout.addWidget(panel);host.resize(720,166);host.show()
+host=QWidget();layout=QVBoxLayout(host);panel=HoursPanel(lambda:None);layout.addWidget(panel);host.resize(720,panel.height());host.show()
+assert panel.entry_meter.objectName()=='meterEntryValue' and panel.save_meter_button.text()=='Save meter entry'
+assert panel.upload_meter_image.text()=='Upload meter image' and panel.photo_only.isVisible()
 panel.show_result({'day':'2026-11-26','hours':9.7,'tyres':970,'rate':100,'tonnes_rate':1.2,'month_tonnes_rate':1.35,'unknown_weight':1,'month_unknown_weight':2,'status':'Recorded tyres / actual running hours'})
 assert panel.values['hours'].text()=='9.7 h' and panel.values['rate'].text()=='100.0'
 assert panel.values['tonnes_rate'].text()=='1.20 t/h' and panel.values['month_tonnes_rate'].text()=='1.35 t/h'
 assert 'Passenger weight default' in panel.note.text()
 for width in [640,720,880]:
- host.resize(width,166)
+ host.resize(width,panel.height())
  for _ in range(5):app.processEvents()
  for label in panel.findChildren(QLabel):
   at=label.mapTo(panel,label.rect().topLeft());assert at.x()>=0 and at.x()+label.width()<=panel.width()
@@ -47,6 +49,20 @@ with tempfile.TemporaryDirectory() as tmp:
    state['error']=exc
    if isinstance(dialog,QDialog):dialog.reject()
  QTimer.singleShot(30,step);open_hours(None,store.root,db,'oak');assert state['error'] is None,state['error'];assert state['phase']==2
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp);saved=[];store=HoursStore(root/'hours')
+    panel=HoursPanel(lambda:None,root=root/'hours',on_saved=lambda:saved.append(True));panel.show()
+    panel.entry_date.setDate(QDate(2026,11,25));panel.entry_meter.setValue(1000.0);panel.reading_checked.setChecked(True);panel.save_meter_button.click()
+    assert store.rows()[0]['meter']==1000.0 and store.rows()[0]['checked']==1
+    panel.entry_date.setDate(QDate(2026,11,26));panel.entry_meter.setValue(1009.7);panel.reading_checked.setChecked(True);panel.save_meter_button.click()
+    assert store.rows()[0]['meter']==1009.7 and len(saved)==2
+    image=root/'meter.jpg';image.write_bytes(b'meter image fixture')
+    panel.entry_date.setDate(QDate(2026,11,27));panel._meter_image_path=image;panel.meter_image_name.setText(image.name)
+    panel.photo_only.setChecked(True);panel.save_meter_button.click()
+    pending=next(r for r in store.rows() if r['day']=='2026-11-27')
+    assert pending['meter'] is None and pending['checked']==0 and len(store.documents('2026-11-27'))==1
+    assert 'pending' in panel.entry_status.text().lower()
+    panel.close()
 print('PASS equal machine metrics at 3 widths, pending-state clearing, real shift-end entry for two dates and zero production writes')
 import sys,types
 stub=types.ModuleType('ultralytics');stub.YOLO=object;sys.modules['ultralytics']=stub

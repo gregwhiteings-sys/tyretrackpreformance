@@ -3335,7 +3335,7 @@ class Main(QMainWindow):
         self.month_week_strip.setFixedHeight(72)
         counters_layout.addWidget(self.month_week_strip)
         from machine_hours_ui import HoursPanel
-        self.machine_hours_panel=HoursPanel(self.open_machine_hours,self)
+        self.machine_hours_panel=HoursPanel(self.open_machine_hours,self,root=DATA/'machine_hours',on_saved=self.refresh_comparison_dashboard)
         # Shift-end entry and readings are available in Admin > Performance.
 
         # Use the open footer area for the record-pace prompt, keeping the
@@ -6083,7 +6083,9 @@ class Main(QMainWindow):
                     period=f"{slot['start']:%H:%M}–{slot['end']:%H:%M}"
                 amount=f"{slot['count']:,}" if completed or current else "—"
                 tile_period=(period[:2]+"–"+("17:05" if index==12 else period[6:8]))
-                block.setText(f'<span style="font-size:10px;font-weight:700">{tile_period}</span><br><span style="font-size:16px;font-weight:900">{amount}</span><br><span style="font-size:6px;font-weight:700">{tyre_weight.hourly_epu_line(slot.get("types",{})) if not test_mode and (completed or current) else "EPU —"}</span>')
+                hourly_weight=tyre_weight.class_weight_summary(slot.get("types",{}))['total_kg']
+                weight_text=f"{hourly_weight:,} kg total weight" if not test_mode and (completed or current) else "Weight —"
+                block.setText(f'<span style="font-size:10px;font-weight:700">{tile_period}</span><br><span style="font-size:16px;font-weight:900">{amount}</span><br><span style="font-size:12px;font-weight:900;color:#f1c568">{weight_text}</span>')
                 if completed or current:
                     below=slot['count']<average
                     on_average=math.isclose(slot['count'],average,rel_tol=0.0,abs_tol=1e-9)
