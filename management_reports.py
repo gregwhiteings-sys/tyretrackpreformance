@@ -10,7 +10,7 @@ from html import escape
 from pathlib import Path
 import csv, io, json, math, os, sqlite3, threading
 from hourly_dashboard import BRISBANE, brisbane_now
-from tyre_weight import category, totals
+from tyre_weight import category, totals, class_weight_summary
 _LOCK = threading.RLock()
 KINDS=('passenger','4x4','truck','unknown')
 LABELS=('Passenger','SUV / 4x4','Truck','Unclassified')
@@ -220,7 +220,13 @@ def write_csv(r,path):
         for period,projection in r.get('production_projections',{'month':r.get('monthly_forecast')}).items():
             if projection:
                 w.writerow([period.upper()+'LY_PROJECTION' if period=='month' else period.upper()+'_PROJECTION',r['as_of'][:10],'','',projection['projected_tyres'] if projection['ready'] else '', '', '', '', '', round(projection['projected_tonnes']*1000,2) if projection['ready'] else '', '', safe_csv(forecast_text(projection)),projection['projected_tonnes'] if projection['ready'] else '', '', '', ''])
-        for s in r['slots']:row('HOURLY',r['start'][:10],s['start'],s['end'],s['count'],s['types'])
+        for s in r['slots']:
+            weight=class_weight_summary(s['types'])
+            c=weight['classes']
+            details=(f"EPU kg by class: Passenger {c['passenger']['kg']:,}; SUV {c['suv']['kg']:,}; "
+                     f"4x4/ute {c['4x4']['kg']:,}; full-size truck {c['truck']['kg']:,}; "
+                     f"unclassified passenger default {c['unknown']['kg']:,}. EPU total {weight['total_epu']:g}.")
+            row('HOURLY',r['start'][:10],s['start'],s['end'],s['count'],s['types'],details=details)
         for d in r['weekdays']:row('WEEKDAY',d['date'],count='' if d['future'] else d['count'],types=d['types'],details='Upcoming' if d['future'] else 'Production total')
         for slot in r.get('activity',[]):row('ACTIVITY',start=slot['start'],end=slot['end'],count=slot['count'],details=slot['state']+'; no-count periods do not establish conveyor downtime')
         for g in r['no_count_gaps']:row('NO_COUNT_GAP',start=g['start'],end=g['end'],details=f"{g['minutes']:.1f} minutes; conveyor/camera availability not inferred")
@@ -331,9 +337,12 @@ def write_pdf(r,path,logo=None):
     tiles=[]
     for a in (0,3):tiles.append([Paragraph(f'<font size="7" color="#526779">{label}</font><br/><font name="BriefBold" size="17" color="#008b85">{value}</font>',ParagraphStyle(name='KPI',parent=styles['BriefBody'],leading=22)) for label,value in kpis[a:a+3]])
     t=Table(tiles,colWidths=[width/3]*3);t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#edf5f8')),('BOX',(0,0),(-1,-1),.5,colors.HexColor('#d6e2e9')),('TOPPADDING',(0,0),(-1,-1),9),('BOTTOMPADDING',(0,0),(-1,-1),8)]));story +=[t,Spacer(1,9),p(commentary(r)),heading('Hourly production'+(' - combined clock hours' if r['weekly'] else '')),Bars([s['start'][:2] for s in r['slots']],[s['count'] for s in r['slots']]),heading('Monday-Friday production'),Bars([d['label'] for d in r['weekdays']],[None if d['future'] else d['count'] for d in r['weekdays']],h=99),heading('Tyre classifications'),Mix(),p(CLASS_WEIGHT_NOTE),PageBreak(),heading('Estimated weight by tyre class'),Mix(weight=True),p('Weight share uses kilograms, not tyre counts. '+CLASS_WEIGHT_NOTE),p(f"Automatic overlap corrections included in recorded total: +{r.get('automatic_overlap_added',0)} (passenger weight default; assumes two tyres per overlap)."),heading('Production detail')]
-    rows=[['Brisbane slot','Tyres','Passenger','Legacy SUV/4x4','Truck','SUV','Heavy 4x4','Est. kg','Est. t']]
-    for s in r['slots']:rows.append([s['start']+'-'+s['end'],f"{s['count']:,}",s['types'].get('passenger',0),s['types'].get('4x4',0),s['types'].get('truck',0),s['types'].get('standard_suv',0),s['types'].get('heavy_4x4',0),totals(s['types'])['total_kg'],f"{totals(s['types'])['total_kg']/1000:,.3f}"])
-    story +=[table(rows,[width*.18,width*.09,width*.11,width*.12,width*.08,width*.08,width*.10,width*.12,width*.12]),p(f"Average flow: {r['flow_minute']:.2f} tyres/min | Best completed-slot flow: {r['peak_flow']:.2f} tyres/min"),p(f"Best day: {r['best_day'][0] or 'No history'} | Previous {'week' if r['weekly'] else 'working day'} ({r['previous_label']}): {r['previous_total']:,} tyres"),heading('No-count review and supervisor responses'),p(f"{len(r['no_count_gaps'])} count {'gap' if len(r['no_count_gaps'])==1 else 'gaps'} of 10+ minutes ({sum(g['minutes'] for g in r['no_count_gaps']):.1f} minutes combined). A count gap does not establish conveyor stoppage or camera availability.")]
+    rows=[['Brisbane slot','Tyres','Passenger n / kg','SUV n / kg','4x4 n / kg','Full truck n / kg','Other n / kg','EPU kg total']]
+    for s in r['slots']:
+        weight=class_weight_summary(s['types']);c=weight['classes']
+        cell=lambda item:f"{item['count']:,} / {item['kg']:,}"
+        rows.append([s['start']+'-'+s['end'],f"{s['count']:,}",cell(c['passenger']),cell(c['suv']),cell(c['4x4']),cell(c['truck']),cell(c['unknown']),f"{weight['total_kg']:,}"])
+    story +=[heading('Hourly EPU weight by class'),p('Counts are multiplied by the EPU class weights shown in the report notes; these are not scale readings.'),table(rows,[width*.14,width*.07,width*.14,width*.13,width*.13,width*.14,width*.14,width*.11]),p(f"Average flow: {r['flow_minute']:.2f} tyres/min | Best completed-slot flow: {r['peak_flow']:.2f} tyres/min"),p(f"Best day: {r['best_day'][0] or 'No history'} | Previous {'week' if r['weekly'] else 'working day'} ({r['previous_label']}): {r['previous_total']:,} tyres"),heading('No-count review and supervisor responses'),p(f"{len(r['no_count_gaps'])} count {'gap' if len(r['no_count_gaps'])==1 else 'gaps'} of 10+ minutes ({sum(g['minutes'] for g in r['no_count_gaps']):.1f} minutes combined). A count gap does not establish conveyor stoppage or camera availability.")]
     running=r.get('running_hours',{})
     if running:
         from machine_hours import running_hours_text

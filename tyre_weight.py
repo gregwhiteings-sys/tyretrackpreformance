@@ -35,3 +35,45 @@ def weight_note(record,compact=False):
     kg=record['estimated_kg'];unknown=record.get('unknown_weight',0)
     value=(f'{kg/1000:,.1f} t' if kg>=1000 else f'{kg:,} kg') if compact else f'{kg:,} kg / {kg/1000:,.2f} t'
     return 'Est. '+value+(' *' if unknown else '')
+
+
+def class_weight_summary(rows):
+    """Per-class EPU weight groups for hourly displays and reports.
+
+    Unknown classes use the same 8 kg / 1 EPU passenger default as live counts.
+    """
+    value=totals(rows)
+    counts=value['counts'];weights=value['weights'];epu=value['epu']
+    unknown=value['unknown']
+    classes={
+        'passenger':dict(label='Passenger',count=counts.get('passenger',0),kg=weights.get('passenger',0),epu=epu.get('passenger',0),kg_per_tyre=8,epu_per_tyre=1),
+        'suv':dict(label='SUV',count=counts.get('standard_suv',0),kg=weights.get('standard_suv',0),epu=epu.get('standard_suv',0),kg_per_tyre=12,epu_per_tyre=1.5),
+        '4x4':dict(label='4x4 / ute',count=counts.get('4x4',0)+counts.get('heavy_4x4',0),kg=weights.get('4x4',0)+weights.get('heavy_4x4',0),epu=epu.get('4x4',0)+epu.get('heavy_4x4',0),kg_per_tyre=16,epu_per_tyre=2),
+        'truck':dict(label='Full-size truck',count=counts.get('truck',0),kg=weights.get('truck',0),epu=epu.get('truck',0),kg_per_tyre=45,epu_per_tyre=5),
+        'unknown':dict(label='Unclassified (passenger default)',count=unknown,kg=unknown*8,epu=float(unknown),kg_per_tyre=8,epu_per_tyre=1),
+    }
+    total_kg=value['total_kg']+unknown*8
+    total_epu=value['total_epu']+unknown
+    return dict(classes=classes,total_kg=total_kg,total_epu=total_epu)
+
+
+def hourly_epu_line(rows):
+    """Single-line class weight summary sized for a narrow dashboard hour tile."""
+    v=class_weight_summary(rows)['classes']
+    line=f"EPU P{v['passenger']['kg']} S{v['suv']['kg']} 4x4 {v['4x4']['kg']}kg"
+    if v['truck']['count']:line+=f" T{v['truck']['kg']}"
+    return line
+
+
+def hourly_epu_report(rows):
+    """Text detail for an hourly email report, with class counts and EPU."""
+    summary=class_weight_summary(rows);lines=[]
+    for key in ('passenger','suv','4x4','truck','unknown'):
+        item=summary['classes'][key]
+        if not item['count'] and key in ('truck','unknown'):continue
+        note=' (passenger default)' if key=='unknown' and item['count'] else ''
+        epu=f"{item['epu']:g}"
+        lines.append(f"{item['label']}: {item['count']:,} tyres × {item['kg_per_tyre']:g} kg = {item['kg']:,} kg; {epu} EPU{note}")
+    lines.append(f"TOTAL EPU WEIGHT: {summary['total_kg']:,} kg; {summary['total_epu']:g} EPU")
+    lines.append("EPU weights are class-based calculations, not scale readings.")
+    return "\n".join(lines)

@@ -1,4 +1,4 @@
-from tyre_weight import add_weight
+from tyre_weight import add_weight,category
 """Brisbane production-hour metrics, 05:00–17:05 daily (UTC+10)."""
 from datetime import datetime, timedelta, timezone
 BRISBANE = timezone(timedelta(hours=10), "Brisbane UTC+10")
@@ -24,7 +24,7 @@ def hourly_snapshot(connection, source=None, now=None):
     for index in range(13):
         begin=start+timedelta(hours=index)
         end=min(begin+timedelta(hours=1),cutoff)
-        slots.append(dict(number=index+1,start=begin,end=end,count=0,estimated_kg=0,unknown_weight=0,
+        slots.append(dict(number=index+1,start=begin,end=end,count=0,types={},estimated_kg=0,unknown_weight=0,
                           completed=bool(now>=end)))
     for ts, epoch,kind in connection.execute(query,params):
         try:
@@ -35,6 +35,8 @@ def hourly_snapshot(connection, source=None, now=None):
             if start<=event<cutoff and event<=now:
                 idx=min(12,int((event-start).total_seconds()//3600))
                 slots[idx]['count']+=1
+                key=category(kind)
+                slots[idx]['types'][key]=slots[idx]['types'].get(key,0)+1
                 add_weight(slots[idx],kind)
         except (TypeError,ValueError,OverflowError):
             continue
