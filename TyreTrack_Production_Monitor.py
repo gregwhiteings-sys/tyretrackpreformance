@@ -3016,6 +3016,11 @@ class Main(QMainWindow):
                 header.addWidget(logo_label)
         header.addLayout(title_column)
         header.addStretch()
+        self.shredder_hours_shortcut=QPushButton("SHREDDER HOURS")
+        self.shredder_hours_shortcut.setObjectName("shredderHoursShortcut")
+        self.shredder_hours_shortcut.setToolTip("Open shredder hours and OEE settings")
+        self.shredder_hours_shortcut.setStyleSheet("background:#147a55;color:#fff;font-weight:900;padding:8px 12px;border-radius:6px;")
+        header.addWidget(self.shredder_hours_shortcut)
         live_dashboard_tag=QLabel("OPERATOR DASHBOARD")
         live_dashboard_tag.setStyleSheet("color:#d4dbe0;font-size:12px;font-weight:800;letter-spacing:1px;padding:4px 10px;")
         header.addWidget(live_dashboard_tag)
@@ -3551,6 +3556,17 @@ class Main(QMainWindow):
         reviews_tab.addStretch()
         reports_tab = tab_page("REPORTS")
         hours_tab = tab_page("SHREDDER HOURS / OEE")
+        self.shredder_hours_tab_page=tabs.widget(tabs.count()-1)
+        def open_shredder_hours():
+            if not tabs.isVisible():
+                if not self._confirm_admin_pin("open shredder hours"):
+                    return
+                self.stats_scroll.hide()
+                tabs.show()
+                settings_button.setText("Dashboard")
+            tabs.setCurrentWidget(self.shredder_hours_tab_page)
+            self.shredder_hours_tab_page.verticalScrollBar().setValue(0)
+        self.shredder_hours_shortcut.clicked.connect(open_shredder_hours)
         hours_tab.addWidget(self.machine_hours_panel)
         hours_tab.addWidget(self.history_frame)
         hours_tab.addWidget(self.celebration_mute)
