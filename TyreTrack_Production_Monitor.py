@@ -6084,7 +6084,7 @@ class Main(QMainWindow):
                 amount=f"{slot['count']:,}" if completed or current else "—"
                 tile_period=(period[:2]+"–"+("17:05" if index==12 else period[6:8]))
                 hourly_weight=tyre_weight.class_weight_summary(slot.get("types",{}))['total_kg']
-                weight_text=f"{hourly_weight:,} kg total weight" if not test_mode and (completed or current) else "Weight —"
+                weight_text=(f"{hourly_weight/1000:.1f} t" if hourly_weight>=1000 else f"{hourly_weight:,} kg") if not test_mode and (completed or current) else "— kg"
                 block.setText(f'<span style="font-size:10px;font-weight:700">{tile_period}</span><br><span style="font-size:16px;font-weight:900">{amount}</span><br><span style="font-size:12px;font-weight:900;color:#f1c568">{weight_text}</span>')
                 if completed or current:
                     below=slot['count']<average
