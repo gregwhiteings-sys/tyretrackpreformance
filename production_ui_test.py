@@ -135,7 +135,7 @@ for _ in range(3):app.processEvents()
 w.resize(1280,720)
 for _ in range(5):app.processEvents()
 print('PASS: laptop-height 1353x689 layout keeps projection text and operator buttons in view')
-admin_button=next(button for button in w.findChildren(QPushButton) if button.text()=="Admin Settings")
+admin_button=next(button for button in w.findChildren(QPushButton) if button.text()=="SHREDDER HOURS / OEE SETTINGS")
 w._confirm_admin_pin=lambda action:False
 admin_button.click();app.processEvents()
 assert not w.controls_tabs.isVisible() and not w.review_cards.isVisible()
@@ -156,7 +156,7 @@ for _ in range(3):app.processEvents()
 assert not w.review_cards.review_button.visibleRegion().isEmpty()
 admin_button.click();app.processEvents()
 assert w.stats_scroll.isVisible() and not w.review_cards.isVisible()
-assert admin_button.text()=='Admin Settings'
+assert admin_button.text()=='SHREDDER HOURS / OEE SETTINGS'
 assert not w.overlap_auto_checkbox.isVisible()
 print('PASS: protected AI reviews page; overlap/observe cards and overlap status absent from operator dashboard, review action reachable in admin')
 print('PASS: administration pages fit scroll viewport')
