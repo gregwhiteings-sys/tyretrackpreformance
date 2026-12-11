@@ -3083,12 +3083,6 @@ class Main(QMainWindow):
         self.rail_heading.setObjectName("railHeading")
         self.rail_heading.hide()
         counters_layout.addWidget(self.rail_heading)
-        self.shredder_hours_shortcut=QPushButton("SHREDDER HOURS / OEE SETTINGS")
-        self.shredder_hours_shortcut.setObjectName("shredderHoursShortcut")
-        self.shredder_hours_shortcut.setFixedHeight(25)
-        self.shredder_hours_shortcut.setToolTip("Enter checked shift-end meter readings and configure ideal tonnes/hour and planned breaks.")
-        self.shredder_hours_shortcut.clicked.connect(self.open_machine_hours)
-        counters_layout.addWidget(self.shredder_hours_shortcut)
         self.system_health_label=QLabel("SYSTEM HEALTH · Starting checks")
         self.system_health_label.setWordWrap(True)
         self.system_health_label.setStyleSheet("color:#9be8dd;font:700 12px 'Segoe UI';")
@@ -3479,12 +3473,13 @@ class Main(QMainWindow):
         tabs.setUsesScrollButtons(True)
         body.addWidget(tabs, 2)
         tabs.hide()
-        settings_button = QPushButton("Admin Settings")
+        settings_button = QPushButton("SHREDDER / OEE")
+        settings_button.setToolTip("Open admin tabs, including shredder meter readings and OEE settings.")
         def toggle_admin():
             if tabs.isVisible():
                 tabs.hide()
                 self.stats_scroll.show()
-                settings_button.setText("Admin Settings")
+                settings_button.setText("SHREDDER / OEE")
             elif self._confirm_admin_pin("open settings"):
                 # Settings take the right-hand dashboard rail instead of adding
                 # a third squeezed column that makes its controls unreadable.
@@ -3555,7 +3550,7 @@ class Main(QMainWindow):
         reviews_tab.addWidget(self.review_status_label)
         reviews_tab.addStretch()
         reports_tab = tab_page("REPORTS")
-        hours_tab = tab_page("SHREDDER / OEE")
+        hours_tab = tab_page("SHREDDER HOURS / OEE")
         hours_tab.addWidget(self.machine_hours_panel)
         hours_tab.addWidget(self.history_frame)
         hours_tab.addWidget(self.celebration_mute)
