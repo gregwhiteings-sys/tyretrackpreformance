@@ -16,6 +16,17 @@ with tempfile.TemporaryDirectory() as folder:
  r=snapshot(db,'oak',now);assert (r['daily'],r['current_hour'],r['all_time'])==(2,1,3),r
  assert snapshot(db,'oak',now.replace(hour=4))['daily']==0
  assert snapshot(db,'oak',now.replace(hour=18))['current_hour']==0
+ # Saturday overtime is outside the scheduled dashboard window but remains in
+ # the separate out-of-shift total for the production OAK source.
+ weekend=now.replace(year=2026,month=12,day=12,hour=16,minute=0)
+ weekend_db=Path(folder)/'weekend.db'
+ with closing(sqlite3.connect(weekend_db)) as con:
+  con.execute('CREATE TABLE counts(ts TEXT,metric_utc REAL,source TEXT,tyre_type TEXT)')
+  for hour,source in [(6,'oak'),(15,'oak'),(15,'video')]:
+   t=weekend.replace(hour=hour);con.execute('INSERT INTO counts VALUES(?,?,?,?)',(t.replace(tzinfo=None).isoformat(),t.timestamp(),source,'passenger'))
+  con.commit()
+ weekend_result=snapshot(weekend_db,'oak',weekend)
+ assert weekend_result['daily']==0 and weekend_result['out_of_shift_today']==2,weekend_result
 os.environ['QT_QPA_PLATFORM']='offscreen'
 stub=types.ModuleType('ultralytics');stub.YOLO=object;sys.modules['ultralytics']=stub
 from PyQt5.QtWidgets import QApplication

@@ -4,9 +4,9 @@ from datetime import datetime
 from PyQt5.QtCore import Qt,QDate,QUrl
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (QFrame,QLabel,QVBoxLayout,QHBoxLayout,QPushButton,QDialog,
-    QFormLayout,QDateEdit,QDoubleSpinBox,QCheckBox,QLineEdit,QFileDialog,QMessageBox,
+    QFormLayout,QDateEdit,QDoubleSpinBox,QSpinBox,QCheckBox,QLineEdit,QFileDialog,QMessageBox,
     QTableWidget,QTableWidgetItem,QHeaderView,QListWidget,QSizePolicy,QScrollArea,QWidget,QApplication)
-from machine_hours import HoursStore,latest,performance,previous_shift
+from machine_hours import HoursStore,latest,performance,previous_checked,oee_for_day
 from hourly_dashboard import brisbane_now
 from review_cards import FitLabel
 
@@ -36,8 +36,14 @@ class HoursPanel(QFrame):
             value.setText('—' if n is None else f'{n:.1f} h' if key=='hours' else f'{n:,.2f} t/h' if key.endswith('tonnes_rate') else f'{n:,.1f}' if key=='rate' else f'{n:,.0f}')
         self.values['month_tonnes_rate'].setToolTip(f"This month's {data.get('month_shifts',0)} checked shifts: total estimated tonnes divided by total matching running hours. Missing readings/counts are excluded.")
         note=data.get('status','Readings unavailable')
+        oee=data.get('oee') or {}
+        if oee.get('oee') is not None:
+            note=f"OEE {oee['oee']:.1%} · Availability {oee['availability']:.1%} · Performance {oee['performance']:.1%} · Quality {oee['quality']:.0%}"
+            self.note.setToolTip('Based on EPU class-weight tonnes and checked meter readings. Quality is assumed to be 100% until rejects are recorded.')
+        elif oee.get('status'):
+            note=oee['status']
         if data.get('tonnes_rate') is not None or data.get('month_tonnes_rate') is not None:
-            note='Weight estimates: passenger 8 kg · SUV/4×4 16 kg · truck 45 kg'
+            note=(('OEE '+note+' · ') if oee.get('oee') is not None else (note+' · ' if oee.get('status') else ''))+'Weight estimates: passenger 8 kg · SUV/4×4 16 kg · truck 45 kg'
             unknown=data.get('unknown_weight',0);monthly=data.get('month_unknown_weight',0)
             if unknown or monthly:note+=f' · Passenger weight default: {unknown} shift / {monthly} month tyres'
         self.note.setText(note);self.note.setToolTip(data.get('error','') or note)
@@ -47,17 +53,21 @@ def open_hours(parent,root,counts_db,source):
     screen=QApplication.primaryScreen().availableGeometry()
     dialog.resize(min(940,screen.width()-40),min(660,screen.height()-60));layout=QVBoxLayout(dialog)
     info=QLabel('After each shift: select the date, enter TOTAL HOURS from the meter photo, attach photos, check and save. '
-        'The previous checked shift-end reading supplies the opening reading. Rates use recorded OAK production counts '
-        'for the same Brisbane weekday 05:00–17:05 window. A missing reading or missing counts leaves the rate pending. '
+        'The previous checked reading supplies the opening reading. Rates use OAK counts; OEE includes all counts on the shift date, including overtime. '
+        'Weekday OEE uses 05:00–17:05 less configured breaks; weekend and extended overtime need planned minutes entered for that shift. '
+        'Class-based tonnes are estimates, and OEE quality is assumed to be 100% until rejects are recorded. '
         'The machine meter measures actual running time; these entries never change tyre counts.')
     info.setWordWrap(True);layout.addWidget(info)
-    table=QTableWidget(0,6);table.setHorizontalHeaderLabels(['Shift date','Meter hours','Status','Run hours','Tyres','Tyres / h'])
+    setting_button=QPushButton('OEE Settings');setting_button.setFixedWidth(120);layout.addWidget(setting_button,0,Qt.AlignRight)
+    table=QTableWidget(0,7);table.setHorizontalHeaderLabels(['Shift date','Meter hours','Status','Run hours','Tyres','Tyres / h','OEE'])
     table.setSelectionBehavior(QTableWidget.SelectRows);table.setSelectionMode(QTableWidget.SingleSelection)
     table.setEditTriggers(QTableWidget.NoEditTriggers);table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);layout.addWidget(table,1)
     editor=QWidget();editor_layout=QVBoxLayout(editor);editor_layout.setContentsMargins(0,0,0,0)
     form=QFormLayout();day=QDateEdit();day.setCalendarPopup(True);day.setDisplayFormat('yyyy-MM-dd')
     today=brisbane_now().date();day.setDate(QDate(today.year,today.month,today.day));day.setMaximumDate(day.date());form.addRow('Shift date',day)
     meter=QDoubleSpinBox();meter.setDecimals(1);meter.setRange(0,10000000);meter.setSingleStep(.1);meter.setObjectName('closingMeter');form.addRow('Closing TOTAL HOURS',meter)
+    planned_override=QCheckBox('Enter planned production minutes (overtime/weekend/extended shift)');form.addRow('',planned_override)
+    planned_minutes=QSpinBox();planned_minutes.setRange(1,1440);planned_minutes.setSuffix(' min');planned_minutes.setEnabled(False);planned_override.toggled.connect(planned_minutes.setEnabled);form.addRow('Planned production time',planned_minutes)
     opening_label=QLabel();form.addRow('Previous checked reading',opening_label)
     override=QCheckBox('Enter a known opening reading / meter reset');form.addRow('',override)
     opening=QDoubleSpinBox();opening.setDecimals(1);opening.setRange(0,10000000);opening.setEnabled(False);override.toggled.connect(opening.setEnabled);form.addRow('Manual opening (optional)',opening)
@@ -73,11 +83,13 @@ def open_hours(parent,root,counts_db,source):
     def load_day():
         pending.clear();checked.setChecked(False);override.setChecked(False);photos.clear()
         by_day={r['day']:r for r in store.rows()};r=by_day.get(selected_day(),{})
-        p=by_day.get(previous_shift(selected_day()),{})
+        p=previous_checked(selected_day(),list(by_day.values())) or {}
         previous=p.get('meter') if p.get('checked') else None
         opening_label.setText(str(previous) if previous is not None else 'Missing — save a baseline reading first, or enter a known opening')
         meter.setValue(r.get('meter') if r.get('meter') is not None else previous or 0)
         notes.setText(r.get('notes',''))
+        planned_override.setChecked(r.get('planned_minutes') is not None)
+        planned_minutes.setValue(int(r.get('planned_minutes') or 1))
         if r.get('opening') is not None:override.setChecked(True);opening.setValue(r['opening'])
         for doc in store.documents(selected_day()):
             photos.addItem(doc['name']);photos.item(photos.count()-1).setData(Qt.UserRole,str(store.root/doc['path']))
@@ -86,8 +98,10 @@ def open_hours(parent,root,counts_db,source):
         records=store.rows();table.setRowCount(len(records))
         for i,r in enumerate(records):
             p=performance(records,r['day'],counts_db,source)
+            oee=oee_for_day(records,counts_db,source,r['day'],store.oee_settings())
             values=[r['day'],'' if r['meter'] is None else f"{r['meter']:.1f}",'Checked' if r['checked'] else 'Check photo',
-                '—' if p['hours'] is None else f"{p['hours']:.1f}",'—' if p['tyres'] is None else f"{p['tyres']:,}",'—' if p['rate'] is None else f"{p['rate']:,.1f}"]
+                '—' if p['hours'] is None else f"{p['hours']:.1f}",'—' if p['tyres'] is None else f"{p['tyres']:,}",'—' if p['rate'] is None else f"{p['rate']:,.1f}",
+                '—' if oee.get('oee') is None else f"{oee['oee']:.1%}"]
             for j,text in enumerate(values):table.setItem(i,j,QTableWidgetItem(text))
         load_day()
     def select_row():
@@ -112,9 +126,25 @@ def open_hours(parent,root,counts_db,source):
         try:
             # Evidence is retained locally even if a reading needs correction.
             store.attach(selected_day(),pending)
-            store.save(selected_day(),meter.value(),notes.text(),opening.value() if override.isChecked() else None)
+            store.save(selected_day(),meter.value(),notes.text(),opening.value() if override.isChecked() else None,
+                planned_minutes=planned_minutes.value() if planned_override.isChecked() else None)
             refresh();status.setText('Saved. The dashboard will refresh; original production counts are unchanged.')
         except Exception as exc:QMessageBox.warning(dialog,'Reading not saved',str(exc))
+    def edit_oee_settings():
+        current=store.oee_settings();settings=QDialog(dialog);settings.setWindowTitle('OEE Settings');form=QFormLayout(settings)
+        ideal=QDoubleSpinBox();ideal.setDecimals(3);ideal.setRange(0,10000);ideal.setSingleStep(.1);ideal.setSuffix(' t/h');ideal.setSpecialValueText('Not set')
+        ideal.setValue(current['ideal_tonnes_per_hour'] or 0)
+        breaks_enabled=QCheckBox('Break duration is known');breaks_enabled.setChecked(current['break_minutes'] is not None)
+        breaks=QSpinBox();breaks.setRange(0,720);breaks.setSuffix(' min per standard shift');breaks.setValue(current['break_minutes'] or 0);breaks.setEnabled(breaks_enabled.isChecked());breaks_enabled.toggled.connect(breaks.setEnabled)
+        form.addRow('Ideal full-speed throughput',ideal);form.addRow('',breaks_enabled);form.addRow('Planned break time',breaks)
+        help_text=QLabel('OEE uses EPU class-weight tonnes. Quality is set to 100% because rejects are not recorded yet. Standard shift: Brisbane 05:00–17:05.')
+        help_text.setWordWrap(True);form.addRow(help_text)
+        buttons=QHBoxLayout();save_settings=QPushButton('Save settings');cancel=QPushButton('Cancel');buttons.addWidget(save_settings);buttons.addWidget(cancel);form.addRow(buttons)
+        save_settings.clicked.connect(settings.accept);cancel.clicked.connect(settings.reject)
+        if settings.exec_():
+            try:store.save_oee_settings(ideal.value() or None,breaks.value() if breaks_enabled.isChecked() else None);refresh();status.setText('OEE settings saved.')
+            except Exception as exc:QMessageBox.warning(dialog,'OEE settings not saved',str(exc))
+    setting_button.clicked.connect(edit_oee_settings)
     day.dateChanged.connect(load_day);table.itemSelectionChanged.connect(select_row);attach.clicked.connect(add_photos)
     photos.itemDoubleClicked.connect(open_photo);import_button.clicked.connect(import_photos);save.clicked.connect(save_reading);close.clicked.connect(dialog.accept)
     refresh();dialog.exec_()

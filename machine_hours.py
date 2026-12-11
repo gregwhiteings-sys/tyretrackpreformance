@@ -11,6 +11,15 @@ def previous_shift(day):
     while d.weekday()>=5:d-=timedelta(days=1)
     return d.isoformat()
 
+def previous_checked(day,rows):
+    """Nearest checked meter before this date, including weekend overtime shifts."""
+    d=date.fromisoformat(day)
+    allowed={ (d-timedelta(days=1)).isoformat() }
+    # A Monday can follow Friday when no weekend overtime reading exists.
+    if d.weekday()==0:allowed.update((d-timedelta(days=i)).isoformat() for i in (2,3))
+    return max((r for r in rows if r['day'] in allowed and r['checked'] and r['meter'] is not None),
+               key=lambda r:r['day'],default=None)
+
 class HoursStore:
     def __init__(self,root):self.root=Path(root);self.db=self.root/'hours.sqlite3'
     @contextmanager
@@ -18,14 +27,33 @@ class HoursStore:
         self.root.mkdir(parents=True,exist_ok=True)
         c=sqlite3.connect(self.db,timeout=3);c.row_factory=sqlite3.Row
         c.execute('CREATE TABLE IF NOT EXISTS readings(day TEXT PRIMARY KEY,meter REAL,checked INTEGER NOT NULL DEFAULT 0,opening REAL,notes TEXT NOT NULL DEFAULT "",updated TEXT)')
+        columns={r[1] for r in c.execute('PRAGMA table_info(readings)')}
+        if 'planned_minutes' not in columns:c.execute('ALTER TABLE readings ADD COLUMN planned_minutes INTEGER')
         c.execute('CREATE TABLE IF NOT EXISTS documents(day TEXT,name TEXT,path TEXT UNIQUE,sha TEXT UNIQUE)')
         c.execute('CREATE TABLE IF NOT EXISTS history(day TEXT,at TEXT,before_json TEXT,after_json TEXT)')
+        c.execute('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
         try:yield c;c.commit()
         except Exception:c.rollback();raise
         finally:c.close()
     def rows(self):
         if not self.db.exists():return []
         with self.connect() as c:return [dict(r) for r in c.execute('SELECT * FROM readings ORDER BY day DESC')]
+    def oee_settings(self):
+        if not self.db.exists():return dict(ideal_tonnes_per_hour=None,break_minutes=None)
+        with self.connect() as c:values=dict(c.execute('SELECT key,value FROM settings WHERE key IN (?,?)',('ideal_tonnes_per_hour','break_minutes')))
+        try:ideal=float(values['ideal_tonnes_per_hour']) if values.get('ideal_tonnes_per_hour') else None
+        except (ValueError,TypeError):ideal=None
+        try:breaks=max(0,min(720,int(values['break_minutes']))) if values.get('break_minutes') not in (None,'') else None
+        except (ValueError,TypeError):breaks=None
+        return dict(ideal_tonnes_per_hour=ideal,break_minutes=breaks)
+    def save_oee_settings(self,ideal_tonnes_per_hour,break_minutes):
+        ideal=None if ideal_tonnes_per_hour in (None,'',0,0.0) else float(ideal_tonnes_per_hour)
+        breaks=None if break_minutes in (None,'') else int(break_minutes)
+        if ideal is not None and (not math.isfinite(ideal) or not 0<ideal<=10000):raise ValueError('Ideal throughput must be greater than 0 tonnes/hour')
+        if breaks is not None and not 0<=breaks<=720:raise ValueError('Planned breaks must be between 0 and 720 minutes')
+        with self.connect() as c:
+            c.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                [('ideal_tonnes_per_hour','' if ideal is None else str(ideal)),('break_minutes','' if breaks is None else str(breaks))])
     def documents(self,day):
         if not self.db.exists():return []
         with self.connect() as c:return [dict(r) for r in c.execute('SELECT * FROM documents WHERE day=? ORDER BY name',(day,))]
@@ -61,28 +89,31 @@ class HoursStore:
                         c.execute('UPDATE readings SET meter=? WHERE day=? AND checked=0',(meter,day))
                     proposed+=1
         return len(photos),proposed
-    def save(self,day,meter,notes='',opening=None,now=None):
+    def save(self,day,meter,notes='',opening=None,now=None,planned_minutes=None):
         d=date.fromisoformat(day);today=(now or brisbane_now()).date()
         if d>today:raise ValueError('A completed shift cannot be in the future')
-        if d.weekday()>=5:raise ValueError('This production dashboard uses Monday-Friday shifts')
         meter=float(meter)
         if not math.isfinite(meter) or not 0<=meter<=1e7:raise ValueError('Enter a valid cumulative hour-meter reading')
         if opening is not None:
             opening=float(opening)
             if not notes.strip():raise ValueError('Explain the manually entered opening reading or meter reset in Notes')
             if not math.isfinite(opening) or opening<0 or opening>meter:raise ValueError('Opening meter must not exceed closing meter')
+        if planned_minutes not in (None,''):
+            planned_minutes=int(planned_minutes)
+            if not 1<=planned_minutes<=1440:raise ValueError('Planned production minutes must be between 1 and 1440')
+        else:planned_minutes=None
         with self.connect() as c:
-            prior=c.execute('SELECT * FROM readings WHERE day=? AND checked=1',(previous_shift(day),)).fetchone()
+            prior=previous_checked(day,[dict(r) for r in c.execute('SELECT * FROM readings WHERE day<? AND checked=1 AND meter IS NOT NULL',(day,))])
             if opening is None and prior and meter<prior['meter']:raise ValueError('Meter went backwards; check the photo or record a reset/opening reading')
             start=opening if opening is not None else prior['meter'] if prior else None
             if start is not None and meter-start>24:raise ValueError('More than 24 running hours in one shift; check the reading')
             # Changing yesterday must not silently invalidate tomorrow's reading.
             future=c.execute('SELECT * FROM readings WHERE day>? AND checked=1 ORDER BY day LIMIT 1',(day,)).fetchone()
-            if future and previous_shift(future['day'])==day and future['opening'] is None and meter>future['meter']:
+            if future and future['opening'] is None and meter>future['meter']:
                 raise ValueError('Reading exceeds the following checked meter reading')
             old=c.execute('SELECT * FROM readings WHERE day=?',(day,)).fetchone();stamp=brisbane_now().isoformat()
-            c.execute('INSERT OR REPLACE INTO readings VALUES(?,?,1,?,?,?)',(day,meter,opening,notes[:2000],stamp))
-            new=dict(day=day,meter=meter,opening=opening,notes=notes[:2000],checked=1)
+            c.execute('INSERT OR REPLACE INTO readings(day,meter,checked,opening,notes,updated,planned_minutes) VALUES(?,?,1,?,?,?,?)',(day,meter,opening,notes[:2000],stamp,planned_minutes))
+            new=dict(day=day,meter=meter,opening=opening,notes=notes[:2000],checked=1,planned_minutes=planned_minutes)
             c.execute('INSERT INTO history VALUES(?,?,?,?)',(day,stamp,json.dumps(dict(old)) if old else 'null',json.dumps(new)))
 
 def recorded_output(db,source,day,now=None):
@@ -107,11 +138,87 @@ def recorded_tyres(db,source,day,now=None):
     output=recorded_output(db,source,day,now)
     return output['total_count'] if output else None
 
+def recorded_all_day_output(db,source,day):
+    """All committed OAK counts on a Brisbane calendar day, including overtime."""
+    d=date.fromisoformat(day)
+    if not Path(db).exists():return weight_totals({},default_passenger=True)
+    start=datetime.combine(d,datetime.min.time(),BRISBANE);end=start+timedelta(days=1)
+    with closing(sqlite3.connect(db,timeout=3)) as c:
+        grouped=dict(c.execute('SELECT tyre_type,COUNT(*) FROM counts WHERE source=? AND metric_utc>=? AND metric_utc<? GROUP BY tyre_type',(source,start.timestamp(),end.timestamp())))
+        rows=c.execute('SELECT ts,tyre_type FROM counts WHERE source=? AND metric_utc IS NULL AND ts>=? AND ts<?',(source,(d-timedelta(days=1)).isoformat(),(d+timedelta(days=2)).isoformat())).fetchall()
+    for ts,kind in rows:
+        try:
+            t=datetime.fromisoformat(ts)
+            if t.tzinfo is None:t=t.replace(tzinfo=BRISBANE)
+            if start<=t<end:grouped[kind]=grouped.get(kind,0)+1
+        except (ValueError,TypeError):continue
+    return weight_totals(grouped,default_passenger=True)
+
+def oee_for_day(rows,db,source,day,settings,now=None):
+    """Shift OEE from checked meter time and EPU class-weight tonnes; quality is 100%."""
+    d=date.fromisoformat(day);today=(now or brisbane_now()).astimezone(BRISBANE).date()
+    checked={r['day']:r for r in rows if r['checked'] and r['meter'] is not None}
+    closing=checked.get(day);output=recorded_all_day_output(db,source,day)
+    result=dict(day=day,status='OEE pending — checked shift meter reading required',tyres=output['total_count'],
+                estimated_tonnes=output['total_kg']/1000,running_hours=None,planned_hours=None,
+                availability=None,performance=None,quality=1.0,oee=None,planned_minutes=None)
+    if d>today:return result
+    if not closing:return result
+    prior=previous_checked(day,rows)
+    opening=closing.get('opening') if closing.get('opening') is not None else (prior['meter'] if prior else None)
+    if opening is None:
+        result['status']='OEE pending — previous checked meter reading required';return result
+    run=round(float(closing['meter'])-float(opening),4)
+    if not math.isfinite(run) or not 0<=run<=24:
+        result['status']='OEE pending — check meter readings';return result
+    result['running_hours']=run
+    planned=closing.get('planned_minutes')
+    if planned is None:
+        if d.weekday()>=5:
+            result['status']='OEE pending — enter planned overtime minutes';return result
+        if settings.get('break_minutes') is None:
+            result['status']='OEE pending — set planned break minutes in OEE settings';return result
+        planned=725-settings['break_minutes']
+    if planned<=0:
+        result['status']='OEE pending — planned time is fully covered by breaks';return result
+    ideal=settings.get('ideal_tonnes_per_hour')
+    if not ideal:
+        result['status']='OEE pending — set ideal tonnes/hour in OEE settings';return result
+    planned_hours=planned/60
+    availability=run/planned_hours
+    performance=output['total_kg']/1000/(ideal*run) if run>0 else (0.0 if output['total_count']==0 else None)
+    if performance is None:
+        result['status']='OEE pending — tonnes cannot be divided by zero running hours';return result
+    result.update(planned_minutes=planned,planned_hours=planned_hours,
+        availability=availability,performance=performance,oee=availability*performance,
+        status='OEE complete · quality assumed 100% (rejects not recorded)')
+    return result
+
+def report_oee(root,db,source,start,end,now=None):
+    store=HoursStore(root);rows=store.rows();settings=store.oee_settings();items=[]
+    day=start.date()
+    while day<=end.date():
+        output=recorded_all_day_output(db,source,day.isoformat())
+        has_reading=any(r['day']==day.isoformat() and r['checked'] for r in rows)
+        if day.weekday()>=5 and not has_reading and output['total_count']==0:
+            day+=timedelta(days=1);continue
+        items.append(oee_for_day(rows,db,source,day.isoformat(),settings,now));day+=timedelta(days=1)
+    complete=[item for item in items if item['oee'] is not None]
+    run=sum(x['running_hours'] for x in complete);planned=sum(x['planned_hours'] for x in complete)
+    tonnes=sum(x['estimated_tonnes'] for x in complete);ideal=settings.get('ideal_tonnes_per_hour')
+    availability=run/planned if planned else None
+    performance=tonnes/(ideal*run) if ideal and run else None
+    quality=1.0 if complete else None
+    oee=availability*performance*quality if availability is not None and performance is not None else None
+    return dict(days=items,matched_shifts=len(complete),expected_shifts=len(items),ideal_tonnes_per_hour=ideal,
+        break_minutes=settings['break_minutes'],running_hours=run if complete else None,planned_hours=planned if complete else None,
+        estimated_tonnes=tonnes if complete else None,availability=availability,performance=performance,quality=quality,oee=oee)
+
 def performance(rows,day,db,source,now=None):
     checked={r['day']:r for r in rows if r['checked'] and r['meter'] is not None}
     r=checked.get(day)
     if r is None:return dict(day=day,status='Check shift-end meter reading',hours=None,tyres=None,rate=None)
-    p=checked.get(previous_shift(day));opening=r['opening'] if r['opening'] is not None else p['meter'] if p else None
+    p=previous_checked(day,rows);opening=r['opening'] if r['opening'] is not None else p['meter'] if p else None
     result=dict(day=day,meter=r['meter'],opening=opening,hours=None,tyres=None,rate=None,status='Previous shift reading missing')
     if opening is None:return result
     hours=round(r['meter']-opening,4)
@@ -144,6 +251,16 @@ def latest(root,db,source,now=None):
     days=[r['day'] for r in rows if r['checked'] and r['day']<=now.date().isoformat()]
     result=performance(rows,max(days),db,source,now) if days else dict(status='Add a checked shift-end meter reading',day=None,hours=None,tyres=None,rate=None)
     result.update(monthly_average(rows,db,source,now))
+    settings=HoursStore(root).oee_settings()
+    if result.get('day'):
+        result['oee']=oee_for_day(rows,db,source,result['day'],settings,now)
+        oee=result['oee'];run=oee.get('running_hours')
+        # Dashboard shift throughput follows the same all-day count/weight scope
+        # as OEE, so overtime and weekend production remain visible.
+        if run and run>0:
+            result.update(hours=run,tyres=oee['tyres'],rate=oee['tyres']/run,
+                tonnes=oee['estimated_tonnes'],tonnes_rate=oee['estimated_tonnes']/run if oee['tyres'] else None)
+    else:result['oee']=dict(status='OEE pending — add a checked shift-end meter reading',oee=None)
     return result
 
 
@@ -167,7 +284,7 @@ def report_running_hours(root,events,start,end,now):
             output=weight_totals({k:sum(t.date()==day and kind==k for t,kind in events) for k in {kind for _,kind in events}},default_passenger=True)
             row=dict(day=key,tyres=output['total_count'],estimated_kg=output['total_kg'],unknown_weight=output['unknown'],
                      hours=None,rate=None,tonnes_rate=None,status='Meter reading missing',matched=False)
-            r=readings.get(key);prior=readings.get(previous_shift(key))
+            r=readings.get(key);prior=previous_checked(key,list(readings.values()))
             if close>now or close>end:row['status']='Shift in progress — running average pending'
             elif error:row['status']='Meter records unavailable'
             elif r:
