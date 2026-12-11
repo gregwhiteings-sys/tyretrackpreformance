@@ -58,13 +58,11 @@ def class_weight_summary(rows):
 
 
 def hourly_epu_line(rows):
-    """Compact two-line class weight summary for a dashboard hour tile."""
+    """Single-line class weight summary sized for a narrow dashboard hour tile."""
     v=class_weight_summary(rows)['classes']
-    first=f"EPU kg · P {v['passenger']['kg']:,} · SUV {v['suv']['kg']:,}"
-    second=f"4x4 {v['4x4']['kg']:,}"
-    if v['truck']['count']:second+=f" · Truck {v['truck']['kg']:,}"
-    if v['unknown']['count']:second+=f" · Other {v['unknown']['kg']:,}"
-    return first+"<br>"+second
+    line=f"EPU P{v['passenger']['kg']} S{v['suv']['kg']} 4x4{v['4x4']['kg']}kg"
+    if v['truck']['count']:line+=f" T{v['truck']['kg']}"
+    return line
 
 
 def hourly_epu_report(rows):
