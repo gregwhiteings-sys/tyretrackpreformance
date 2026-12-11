@@ -795,7 +795,9 @@ def build_hourly_report(start, end):
         f"Standard SUV: {h.get('standard_suv',0)}\n"
         f"Heavy 4x4 / light truck: {h.get('heavy_4x4',0)}\n"
         f"Full-size truck (legacy): {h.get('truck',0)}\n"
-        f"Unknown: {h['unknown']}\n"
+        f"Unknown: {h['unknown']}\n\n"
+        "HOURLY EPU WEIGHT BY CLASS:\n"
+        f"{tyre_weight.hourly_epu_report(h)}\n\n"
         f"AVERAGE FLOW: {flow:.2f} tyres/min\n\n"
         f"OAK DAILY TOTAL: {r['daily']}\n"
         f"Passenger: {d['passenger']}\n"
@@ -6062,7 +6064,7 @@ class Main(QMainWindow):
                     period=f"{slot['start']:%H:%M}–{slot['end']:%H:%M}"
                 amount=f"{slot['count']:,}" if completed or current else "—"
                 tile_period=(period[:2]+"–"+("17:05" if index==12 else period[6:8]))
-                block.setText(f'<span style="font-size:10px;font-weight:700">{tile_period}</span><br><span style="font-size:16px;font-weight:900">{amount}</span><br><span style="font-size:10px;font-weight:700">{tyre_weight.weight_note(slot,compact=True) if not test_mode and (completed or current) else "Est. —"}</span>')
+                block.setText(f'<span style="font-size:10px;font-weight:700">{tile_period}</span><br><span style="font-size:16px;font-weight:900">{amount}</span><br><span style="font-size:9px;font-weight:700">{tyre_weight.hourly_epu_line(slot.get("types",{})) if not test_mode and (completed or current) else "EPU —"}</span>')
                 if completed or current:
                     below=slot['count']<average
                     on_average=math.isclose(slot['count'],average,rel_tol=0.0,abs_tol=1e-9)
@@ -6075,7 +6077,7 @@ class Main(QMainWindow):
                 tile_bg=("#48262a" if pace_label=="below" else "#252b32" if pace_label=="on" else "#17251f" if pace_label=="above" else "#252d33")
                 block.setStyleSheet(f"background:{tile_bg};border:2px solid {pace_colour};border-radius:6px;color:#f7f8fa;font:8px 'Segoe UI';")
                 baseline_note=(f" · {slot['count']:,} is {pace_label} the {average:,.1f} tyre average" if completed or current else "")
-                block.setToolTip((tyre_weight.weight_note(slot)+f"; {slot.get('unknown_weight',0)} source records use passenger 8 kg default.\n" if not test_mode else "")+("VIDEO TEST · " if test_mode else "Brisbane · ")+period+(" · live" if current else " · completed" if completed else " · upcoming")+baseline_note)
+                block.setToolTip((tyre_weight.hourly_epu_report(slot.get("types",{}))+"\n" if not test_mode and (completed or current) else "")+("VIDEO TEST · class weights unavailable · " if test_mode else "Brisbane · ")+period+(" · live" if current else " · completed" if completed else " · upcoming")+baseline_note)
             if completed or current:
                 active = index
         self.production_scroll.ensureWidgetVisible(self.production_slots[active])
