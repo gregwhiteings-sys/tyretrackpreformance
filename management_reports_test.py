@@ -51,7 +51,9 @@ with DatabaseTemporaryDirectory() as folder:
  text=''.join(p.extract_text() for p in PdfReader(paths['pdf']).pages)
  assert 'MONTHLY PROJECTIONS' in text and 'PROJECTED OCTOBER 2026' in text
  assert r['monthly_forecast']['ready']
- required_pdf_text=['TYRECYCLE / OZCOM','No-count review','Truck','25.0%','Recorded footage','Hourly EPU weight by class','52.9%']\n missing_pdf_text=[x for x in required_pdf_text if x not in text]\n assert not missing_pdf_text,missing_pdf_text
+ required_pdf_text=['TYRECYCLE / OZCOM','No-count review','Truck','25.0%','Recorded footage','Hourly EPU weight by class','52.9%']
+ missing_pdf_text=[x for x in required_pdf_text if x not in text]
+ assert not missing_pdf_text,missing_pdf_text
  with paths['csv'].open(encoding='utf-8-sig',newline='') as f:rows=list(csv.DictReader(f))
  assert {'DAY_PROJECTION','WEEK_PROJECTION','MONTHLY_PROJECTION'} <= {x['record_type'] for x in rows}
  projection_row=next(x for x in rows if x['record_type']=='MONTHLY_PROJECTION')
