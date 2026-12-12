@@ -65,6 +65,9 @@ with DatabaseTemporaryDirectory() as folder:
  assert sum(int(x['estimated_kg']) for x in rows if x['record_type']=='HOURLY')==85
  six=next(x for x in rows if x['record_type']=='HOURLY' and x['start_brisbane']=='06:00')
  assert float(six['estimated_tonnes_per_clock_hour'])==.085
+ assert {'passenger_estimated_kg','suv_estimated_kg','4x4_estimated_kg','truck_estimated_kg','unclassified_estimated_kg'} <= set(six)
+ assert [int(six[k]) for k in ('passenger_estimated_kg','suv_estimated_kg','4x4_estimated_kg','truck_estimated_kg','unclassified_estimated_kg')]==[24,0,16,45,0]
+ assert 'Passenger kg' in text and 'Other kg' in text
  assert next(x for x in rows if x['record_type']=='WEEKDAY' and x['date']=='2026-10-30')['estimated_kg']=='85'
  assert sum(x['record_type']=='FOREIGN_ALERT' for x in rows)==1
  from PIL import Image
