@@ -111,7 +111,6 @@ class HoursPanel(QFrame):
                 self.reading_checked.setChecked(False);self._meter_image_path=None;self.meter_image_name.setText('No image selected')
                 if self.on_saved:self.on_saved()
                 self._load_inline_entry()
-                QMessageBox.information(self,'Meter reading saved',message)
         except Exception as exc:
             message='NOT SAVED — '+str(exc)
             self.entry_status.setText(message)
