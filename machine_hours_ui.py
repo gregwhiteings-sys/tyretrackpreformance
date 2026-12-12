@@ -95,20 +95,27 @@ class HoursPanel(QFrame):
                 self._meter_image_path=None;self.meter_image_name.setText('No image selected')
             else:
                 if not self.reading_checked.isChecked():
-                    self.entry_status.setText('Check “Number checked” after confirming the value on the meter.')
+                    message='NOT SAVED. Tick “Number checked” after confirming the value shown on the meter, then click Save meter entry again.'
+                    self.entry_status.setText(message)
+                    QMessageBox.warning(self,'Meter reading not saved',message)
                     return
                 rows=self.entry_store.rows();previous=previous_checked(day,rows)
+                value=self.entry_meter.value()
                 if self._meter_image_path is not None:self.entry_store.attach(day,[self._meter_image_path])
-                self.entry_store.save(day,self.entry_meter.value(),notes='Meter number checked in shredder admin panel')
+                self.entry_store.save(day,value,notes='Meter number checked in shredder admin panel')
                 if previous:
-                    self.entry_status.setText(f"Saved. Running hours since {previous['day']}: {self.entry_meter.value()-previous['meter']:.1f} h.")
+                    message=f"Saved meter reading for {day}: {value:,.1f} total hours. Running hours since {previous['day']}: {value-previous['meter']:.1f} h."
                 else:
-                    self.entry_status.setText('Baseline saved. Actual running hours will calculate from the next checked meter reading.')
+                    message=f"Saved baseline meter reading for {day}: {value:,.1f} total hours. Running hours will calculate after the next checked reading."
+                self.entry_status.setText(message)
                 self.reading_checked.setChecked(False);self._meter_image_path=None;self.meter_image_name.setText('No image selected')
                 if self.on_saved:self.on_saved()
                 self._load_inline_entry()
+                QMessageBox.information(self,'Meter reading saved',message)
         except Exception as exc:
-            self.entry_status.setText(str(exc))
+            message='NOT SAVED — '+str(exc)
+            self.entry_status.setText(message)
+            QMessageBox.warning(self,'Meter reading not saved',message)
     def show_result(self,data):
         data=data or {};day=data.get('day')
         self.title.setText('SHREDDER · LAST COMPLETED SHIFT · '+day if day else 'SHREDDER PERFORMANCE · SHIFT-END READINGS')
