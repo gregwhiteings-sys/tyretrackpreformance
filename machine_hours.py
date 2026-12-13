@@ -270,11 +270,11 @@ def monthly_average(rows,db,source,now):
                 month_shifts=shifts,month_unknown_weight=unknown)
 
 def latest(root,db,source,now=None):
-    now=now or brisbane_now();rows=HoursStore(root).rows()
+    now=(now or brisbane_now()).astimezone(BRISBANE);store=HoursStore(root);rows=store.rows()
     days=[r['day'] for r in rows if r['checked'] and r['day']<=now.date().isoformat()]
     result=performance(rows,max(days),db,source,now) if days else dict(status='Add a checked shift-end meter reading',day=None,hours=None,tyres=None,rate=None)
     result.update(monthly_average(rows,db,source,now))
-    settings=HoursStore(root).oee_settings()
+    settings=store.oee_settings()
     if result.get('day'):
         result['oee']=oee_for_day(rows,db,source,result['day'],settings,now)
         oee=result['oee'];run=oee.get('running_hours')
@@ -284,6 +284,23 @@ def latest(root,db,source,now=None):
             result.update(hours=run,tyres=oee['tyres'],rate=oee['tyres']/run,
                 tonnes=oee['estimated_tonnes'],tonnes_rate=oee['estimated_tonnes']/run if oee['tyres'] else None)
     else:result['oee']=dict(status='OEE pending — add a checked shift-end meter reading',oee=None)
+    today=now.date()
+    day=today.isoformat()
+    meter=next((r for r in rows if r['day']==day),{})
+    checked=bool(meter.get('checked') and meter.get('meter') is not None)
+    result['shift_entry']={
+        'day':day,'meter':meter.get('meter') if checked else None,
+        'state':'saved' if checked else 'pending' if meter else 'missing',
+        'weekend':today.weekday()>=5,
+    }
+    # Before today's close show the previous weekday, not whichever date
+    # happens to hold the latest reading. Weekend meter entries never hide Friday OEE.
+    oee_day=day if today.weekday()<5 and (checked or (now.hour,now.minute)>=(17,5)) else previous_shift(day)
+    dashboard_oee=result['oee'].copy() if result.get('day')==oee_day else oee_for_day(rows,db,source,oee_day,settings,now)
+    if dashboard_oee.get('oee') is not None and dashboard_oee['running_hours']>0 and not dashboard_oee['tyres']:
+        # A running meter and no camera counts can also mean missing coverage.
+        dashboard_oee.update(oee=None,status='OEE pending — no tyres recorded; check camera coverage')
+    result['dashboard_oee']=dashboard_oee
     return result
 
 
