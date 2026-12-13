@@ -3,13 +3,13 @@ os.environ['QT_QPA_PLATFORM']='offscreen'
 from pathlib import Path
 from contextlib import closing
 from PyQt5.QtCore import QTimer,QDate
-from PyQt5.QtWidgets import QApplication,QDialog,QDateEdit,QDoubleSpinBox,QCheckBox,QPushButton,QWidget,QVBoxLayout,QLabel,QLineEdit,QFileDialog
+from PyQt5.QtWidgets import QApplication,QDialog,QDateEdit,QDoubleSpinBox,QCheckBox,QPushButton,QWidget,QVBoxLayout,QLabel,QLineEdit,QFileDialog,QListWidget,QSpinBox,QTableWidget
 from machine_hours_ui import HoursPanel,open_hours
 from machine_hours import HoursStore
 app=QApplication.instance() or QApplication([])
 host=QWidget();layout=QVBoxLayout(host);panel=HoursPanel(lambda:None);layout.addWidget(panel);host.resize(720,panel.height());host.show()
-assert panel.entry_meter.objectName()=='meterEntryValue' and panel.save_meter_button.text()=='Save meter entry'
-assert panel.upload_meter_image.text()=='Upload meter image' and panel.photo_only.isVisible()
+assert not panel.findChildren(QDoubleSpinBox) and not panel.findChildren(QLineEdit)
+assert panel.button.text()=='History / OEE settings'
 panel.show_result({'day':'2026-11-26','hours':9.7,'tyres':970,'rate':100,'tonnes_rate':1.2,'month_tonnes_rate':1.35,'unknown_weight':1,'month_unknown_weight':2,'status':'Recorded tyres / actual running hours'})
 assert panel.values['hours'].text()=='9.7 h' and panel.values['rate'].text()=='100.0'
 assert panel.values['tonnes_rate'].text()=='1.20 t/h' and panel.values['month_tonnes_rate'].text()=='1.35 t/h'
@@ -48,22 +48,8 @@ with tempfile.TemporaryDirectory() as tmp:
   except Exception as exc:
    state['error']=exc
    if isinstance(dialog,QDialog):dialog.reject()
- QTimer.singleShot(30,step);open_hours(None,store.root,db,'oak');assert state['error'] is None,state['error'];assert state['phase']==2
-with tempfile.TemporaryDirectory() as tmp:
-    root=Path(tmp);saved=[];store=HoursStore(root/'hours')
-    panel=HoursPanel(lambda:None,root=root/'hours',on_saved=lambda:saved.append(True));panel.show()
-    panel.entry_date.setDate(QDate(2026,11,25));panel.entry_meter.setValue(1000.0);panel.reading_checked.setChecked(True);panel.save_meter_button.click()
-    assert store.rows()[0]['meter']==1000.0 and store.rows()[0]['checked']==1
-    panel.entry_date.setDate(QDate(2026,11,26));panel.entry_meter.setValue(1009.7);panel.reading_checked.setChecked(True);panel.save_meter_button.click()
-    assert store.rows()[0]['meter']==1009.7 and len(saved)==2
-    image=root/'meter.jpg';image.write_bytes(b'meter image fixture')
-    panel.entry_date.setDate(QDate(2026,11,27));panel._meter_image_path=image;panel.meter_image_name.setText(image.name)
-    panel.photo_only.setChecked(True);panel.save_meter_button.click()
-    pending=next(r for r in store.rows() if r['day']=='2026-11-27')
-    assert pending['meter'] is None and pending['checked']==0 and len(store.documents('2026-11-27'))==1
-    assert 'pending' in panel.entry_status.text().lower()
-    panel.close()
-print('PASS equal machine metrics at 3 widths, pending-state clearing, real shift-end entry for two dates and zero production writes')
+ QTimer.singleShot(30,step);open_hours(None,store.root,db,'oak',allow_edit=True);assert state['error'] is None,state['error'];assert state['phase']==2
+print('PASS read-only summary at 3 widths, pending-state clearing and advanced entry without production writes')
 import sys,types
 stub=types.ModuleType('ultralytics');stub.YOLO=object;sys.modules['ultralytics']=stub
 import TyreTrack_Production_Monitor as m
@@ -114,6 +100,21 @@ with DatabaseTemporaryDirectory() as tmp:
             assert data.documents('2026-11-23') and not data.rows()[-1]['checked']
             value.setText('999,0');save.click()
             assert data.rows()[-1]['meter']==999.0 and data.rows()[-1]['checked']
+            def save_overtime():
+                modal=app.activeModalWidget()
+                try:
+                    assert modal is not dialog and 'advanced shift options' in modal.windowTitle()
+                    assert modal.findChild(QDateEdit).date()==QDate(2026,11,23)
+                    next(box for box in modal.findChildren(QCheckBox) if 'planned production' in box.text()).setChecked(True)
+                    modal.findChild(QSpinBox).setValue(120)
+                    modal.findChild(QCheckBox,'checkedReading').setChecked(True)
+                    next(b for b in modal.findChildren(QPushButton) if b.text()=='Save shift reading').click()
+                except Exception as exc:state['error']=exc
+                finally:
+                    if modal is not None and modal is not dialog:modal.accept()
+            QTimer.singleShot(40,save_overtime)
+            dialog.findChild(QPushButton,'quickShiftAdvanced').click()
+            assert data.rows()[-1]['planned_minutes']==120 and data.rows()[-1]['meter']==999.0
             state['opened']=True
         except Exception as exc:state['error']=exc
         finally:
@@ -125,6 +126,27 @@ with DatabaseTemporaryDirectory() as tmp:
     QFileDialog.getOpenFileName=real_picker
     assert state['error'] is None,state['error']
     assert state['opened']
+    before_history=data.rows()
+    def read_history():
+        modal=app.activeModalWidget()
+        try:
+            assert 'history and OEE settings' in modal.windowTitle()
+            assert not modal.findChildren(QDoubleSpinBox) and not modal.findChildren(QDateEdit)
+            assert not any('Save shift reading' in b.text() for b in modal.findChildren(QPushButton))
+            assert any(b.text()=='OEE Settings' for b in modal.findChildren(QPushButton))
+            table=modal.findChild(QTableWidget)
+            assert table.rowCount()==3
+            table.selectRow(2)
+            assert modal.findChild(QListWidget).count()==1
+        except Exception as exc:state['error']=exc
+        finally:
+            if modal is not None:modal.accept()
+    w.shredder_hours_shortcut.click();app.processEvents()
+    assert w.machine_hours_panel.isVisible() and not w.machine_hours_panel.findChildren(QLineEdit)
+    QTimer.singleShot(40,read_history)
+    w.machine_hours_panel.button.click()
+    assert state['error'] is None,state['error']
+    assert data.rows()==before_history
     with closing(sqlite3.connect(m.DB)) as c:assert c.execute('SELECT count(*) FROM counts').fetchone()[0]==1
     # Saturday's reading remains separate from the weekday OEE shown on the card.
     data.save('2026-11-27',1010.7,now=datetime(2026,11,27,18,tzinfo=BRISBANE))
@@ -135,5 +157,5 @@ with DatabaseTemporaryDirectory() as tmp:
     assert report['dashboard_oee']['day']=='2026-11-27' and 'camera coverage' in report['dashboard_oee']['status']
     card.show_result(report);assert all(value.text()=='—' for value in card.values.values())
     w.close();app.processEvents()
-print('PASS actual dashboard async reading without classification records, matching primary production source, and clean reader shutdown')
+print('PASS dashboard quick entry and overtime, no Admin meter editor, history and photos preserved, and clean reader shutdown')
 

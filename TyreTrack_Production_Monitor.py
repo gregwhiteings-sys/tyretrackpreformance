@@ -3336,9 +3336,9 @@ class Main(QMainWindow):
         self.month_week_strip.setFixedHeight(72)
         counters_layout.addWidget(self.month_week_strip)
         from machine_hours_ui import HoursPanel,ShiftCloseCard
-        self.machine_hours_panel=HoursPanel(self.open_machine_hours,self,root=DATA/'machine_hours',on_saved=self.refresh_comparison_dashboard)
+        self.machine_hours_panel=HoursPanel(self.open_machine_hours,self)
         self.shift_close_card=ShiftCloseCard(self.open_quick_shift_entry,self)
-        # Keep detailed history, meter resets and OEE settings in Admin.
+        # Admin keeps read-only history and OEE settings; shift entry is on the dashboard.
 
         # Use the open footer area for the record-pace prompt, keeping the
         # hourly and daily totals visually uncluttered.
@@ -4893,13 +4893,15 @@ class Main(QMainWindow):
 
     def open_quick_shift_entry(self):
         if not self._confirm_admin_pin('save shift-end meter reading'):return
-        from machine_hours_ui import open_shift_entry
-        if open_shift_entry(self,DATA/'machine_hours'):
+        from machine_hours_ui import open_shift_entry,open_hours
+        def advanced(dialog,day):
+            return open_hours(dialog,DATA/'machine_hours',DB,OAK_NAME,allow_edit=True,start_day=day)
+        if open_shift_entry(self,DATA/'machine_hours',open_advanced=advanced):
             if self._review_dashboard_busy:self._shift_refresh_pending=True
             else:self.refresh_comparison_dashboard()
 
     def open_machine_hours(self):
-        if not self._confirm_admin_pin('shredder meter readings'):return
+        if not self._confirm_admin_pin('shredder history and OEE settings'):return
         from machine_hours_ui import open_hours
         open_hours(self,DATA/'machine_hours',DB,OAK_NAME)
         self.refresh_comparison_dashboard()
