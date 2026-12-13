@@ -1,6 +1,6 @@
 # Shredder shift-end readings
 
-On the main dashboard, select **Enter shift meter**, enter the cumulative hours shown on the meter, then select **Confirm & save reading**. The date defaults to Brisbane today; select another date for a missed entry. A photo is optional; **Save photo only** leaves a new reading unconfirmed. Use the existing admin PIN to edit. The main card shows dated OEE, Availability, Performance and assumed Quality, or a pending reason. Detailed history, resets, overtime and OEE settings remain in **Shredder Hours / OEE** in Admin.
+On the main dashboard, select **Enter shift meter**, enter the cumulative hours shown on the meter, then select **Confirm & save reading**. The date defaults to Brisbane today; select another date for a missed entry. A photo is optional; **Save photo only** leaves a new reading unconfirmed. Use the existing admin PIN to edit. The main card shows dated OEE, Availability, Performance and assumed Quality, or a pending reason. Use **Advanced shift options** in that same dashboard dialog for resets, overtime or photo ZIP imports. Use **OEE settings** beside the meter button to set ideal EPU tonnes/hour, weekday finish and planned breaks. The default OEE window is Brisbane **05:00–17:00**, with **0** planned break minutes (previously saved break settings are preserved). This does not change the counting window. Admin **Shredder Hours / OEE** keeps read-only history, saved photos and OEE settings, not a second meter entry form.
 
 The dashboard shows the latest checked completed shift: actual running hours,
 recorded production tyres, and recorded tyres per actual running hour. The
@@ -18,7 +18,7 @@ tonnage. An all-unclassified shift has no tonnage rate. These are weight estimat
 not weighbridge measurements. Missing shifts/counts and zero-hour shifts do not
 contribute to the monthly rate. Partial month coverage is available in its tooltip.
 
-Open **Shredder hours**, select the shift date, enter the cumulative TOTAL HOURS
+From the dashboard, open **Enter shift meter**, select the shift date, enter the cumulative TOTAL HOURS
 reading, optionally attach the meter photo and supervisor sheets, check that
 the shift is complete and the reading verified, then save. The previous checked
 weekday shift-end reading supplies the opening value. A first reading is a

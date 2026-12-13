@@ -2,7 +2,7 @@ import sqlite3,tempfile,zipfile,io,hashlib
 from pathlib import Path
 from datetime import datetime
 from contextlib import closing
-from machine_hours import HoursStore,latest,performance,recorded_tyres,previous_shift,oee_for_day
+from machine_hours import HoursStore,latest,performance,recorded_tyres,previous_shift,oee_for_day,recorded_out_of_shift_count
 from hourly_dashboard import BRISBANE
 now=datetime(2026,11,26,18,tzinfo=BRISBANE)
 with tempfile.TemporaryDirectory() as t:
@@ -12,6 +12,24 @@ with tempfile.TemporaryDirectory() as t:
   for stamp,source,epoch,ident in [('2026-11-26T05:00:00+10:00','oak',True,1),('2026-11-26T08:00:00+10:00','oak',True,-1),('2026-11-26T09:00:00','oak',False,2),('2026-11-25T08:00:00+10:00','oak',True,3),('2026-11-21T08:00:00+10:00','oak',True,8),('2026-11-21T09:00:00+10:00','oak',True,9),('2026-11-26T04:59:59+10:00','oak',True,4),('2026-11-26T17:05:00+10:00','oak',True,5),('2026-11-26T08:00:00+10:00','replay',True,6),('2026-11-27T08:00:00+10:00','oak',True,7)]:
    d=datetime.fromisoformat(stamp);c.execute('INSERT INTO counts(ts,source,metric_utc,track_id) VALUES(?,?,?,?)',(stamp,source,d.timestamp() if epoch else None,ident))
   c.commit()
+ # Production recording still keeps the camera buffer; only OEE uses the
+ # configured weekday shift boundary and keeps per-date overtime separate.
+ with closing(sqlite3.connect(db)) as c:
+  late=datetime(2026,11,27,17,4,tzinfo=BRISBANE)
+  c.execute('INSERT INTO counts(ts,source,metric_utc,track_id) VALUES(?,?,?,?)',(late.isoformat(),'oak',late.timestamp(),8))
+  c.commit()
+ assert store.oee_settings()==dict(ideal_tonnes_per_hour=None,break_minutes=0,regular_shift_minutes=720)
+ assert recorded_out_of_shift_count(db,'oak','2026-11-27')==1
+ assert recorded_out_of_shift_count(db,'oak','2026-11-27',730)==0
+ fixture=[dict(day='2026-11-27',checked=1,meter=1009.0,opening=1000.0,planned_minutes=None)]
+ tomorrow=datetime(2026,11,27,18,tzinfo=BRISBANE)
+ store.save_oee_settings(6,0)
+ assert 'planned overtime' in oee_for_day(fixture,db,'oak','2026-11-27',store.oee_settings(),tomorrow)['status']
+ store.save_oee_settings(6,0,730)
+ assert oee_for_day(fixture,db,'oak','2026-11-27',store.oee_settings(),tomorrow)['planned_minutes']==730
+ store.save_oee_settings(6,0,720)
+ fixture[0]['planned_minutes']=735
+ assert oee_for_day(fixture,db,'oak','2026-11-27',store.oee_settings(),tomorrow)['planned_minutes']==735
  before=hashlib.sha256(db.read_bytes()).hexdigest()
  store.save('2026-11-25',1000.0,now=now);assert latest(store.root,db,'oak',now)['hours'] is None
  store.save('2026-11-26',1009.7,now=now);r=latest(store.root,db,'oak',now)

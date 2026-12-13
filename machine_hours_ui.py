@@ -2,26 +2,23 @@
 import re,sqlite3
 from pathlib import Path
 from datetime import datetime
-from PyQt5.QtCore import Qt,QDate,QUrl
+from PyQt5.QtCore import Qt,QDate,QTime,QUrl
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (QFrame,QLabel,QVBoxLayout,QHBoxLayout,QPushButton,QDialog,
-    QFormLayout,QDateEdit,QDoubleSpinBox,QSpinBox,QCheckBox,QLineEdit,QFileDialog,QMessageBox,
+    QFormLayout,QDateEdit,QTimeEdit,QDoubleSpinBox,QSpinBox,QCheckBox,QLineEdit,QFileDialog,QMessageBox,
     QTableWidget,QTableWidgetItem,QHeaderView,QListWidget,QSizePolicy,QScrollArea,QWidget,QApplication)
 from machine_hours import HoursStore,latest,performance,previous_checked,oee_for_day
 from hourly_dashboard import brisbane_now
 from review_cards import FitLabel
 
 class HoursPanel(QFrame):
-    def __init__(self,callback,parent=None,root=None,on_saved=None):
-        super().__init__(parent);self.setObjectName('machineHoursPanel');self.setFixedHeight(270)
+    def __init__(self,callback,parent=None):
+        super().__init__(parent);self.setObjectName('machineHoursPanel');self.setFixedHeight(155)
         self.setStyleSheet('QFrame#machineHoursPanel {background:#17262b;border:1px solid #587078;border-radius:6px;}')
-        self.entry_store=HoursStore(root) if root is not None else None
-        self.on_saved=on_saved
-        self._meter_image_path=None
         outer=QVBoxLayout(self);outer.setContentsMargins(8,5,8,5);outer.setSpacing(2)
-        head=QHBoxLayout();self.title=FitLabel('SHREDDER PERFORMANCE · DAILY METER ENTRY')
+        head=QHBoxLayout();self.title=FitLabel('SHREDDER PERFORMANCE · HISTORY')
         self.title.setStyleSheet('color:#f1c568;font:800 12px "Segoe UI";');head.addWidget(self.title,1)
-        self.button=QPushButton('Photos / history / reset');self.button.setToolTip('Open detailed meter history, photo and reset entry.');self.button.setFixedHeight(25)
+        self.button=QPushButton('History / OEE settings');self.button.setToolTip('View saved readings and photos, or open OEE settings.');self.button.setFixedHeight(25)
         self.button.setStyleSheet('font:700 11px "Segoe UI";padding:2px 6px;');self.button.clicked.connect(callback);head.addWidget(self.button)
         outer.addLayout(head);row=QHBoxLayout();self.values={}
         for key,name in [('hours','ACTUAL RUNNING HOURS'),('tyres','RECORDED TYRES'),('rate','TYRES / RUNNING HOUR'),('tonnes_rate','EST. TONNES / RUNNING HOUR'),('month_tonnes_rate','MONTH AVG. EST. TONNES / RUN HOUR')]:
@@ -32,90 +29,9 @@ class HoursPanel(QFrame):
             value=FitLabel('—');value.setStyleSheet('color:#57e5ca;font:700 24px "Segoe UI";');layout.addWidget(value);self.values[key]=value;row.addWidget(box,1)
         outer.addLayout(row);self.note=FitLabel('Running hours = this closing meter reading minus the previous checked reading.')
         self.note.setStyleSheet('color:#c9e5ef;font:700 11px "Segoe UI";');outer.addWidget(self.note)
-        entry_title=FitLabel('ENTER THE SHREDDER METER READING HERE')
-        entry_title.setStyleSheet('color:#f1c568;font:900 12px "Segoe UI";');outer.addWidget(entry_title)
-        date_row=QHBoxLayout();date_row.setSpacing(6)
-        date_row.addWidget(QLabel('Shift date'))
-        today=brisbane_now().date();self.entry_date=QDateEdit();self.entry_date.setObjectName('meterEntryDate')
-        self.entry_date.setCalendarPopup(True);self.entry_date.setDisplayFormat('yyyy-MM-dd')
-        self.entry_date.setDate(QDate(today.year,today.month,today.day));self.entry_date.setMaximumDate(self.entry_date.date());self.entry_date.setFixedWidth(118)
-        date_row.addWidget(self.entry_date)
-        date_row.addWidget(QLabel('Cumulative TOTAL HOURS'))
-        self.entry_meter=QDoubleSpinBox();self.entry_meter.setObjectName('meterEntryValue')
-        self.entry_meter.setDecimals(1);self.entry_meter.setRange(0,10000000);self.entry_meter.setSingleStep(.1);self.entry_meter.setFixedWidth(138)
-        self.entry_meter.setToolTip('Type the cumulative total shown on the shredder running-hours meter.')
-        date_row.addWidget(self.entry_meter);date_row.addStretch(1);outer.addLayout(date_row)
-        action_row=QHBoxLayout();action_row.setSpacing(6)
-        self.upload_meter_image=QPushButton('Upload meter image');self.upload_meter_image.setObjectName('uploadMeterImage')
-        self.upload_meter_image.setToolTip('Attach a photo of the shredder hour meter as evidence.')
-        self.upload_meter_image.clicked.connect(self._choose_meter_image);action_row.addWidget(self.upload_meter_image)
-        self.meter_image_name=FitLabel('No image selected');self.meter_image_name.setStyleSheet('color:#c9e5ef;font:600 10px "Segoe UI";');action_row.addWidget(self.meter_image_name,1)
-        self.photo_only=QCheckBox('Photo only · number pending');self.photo_only.setObjectName('meterPhotoOnly')
-        self.photo_only.setToolTip('Save the meter photo now, then enter and check the number later to calculate running hours.')
-        self.photo_only.toggled.connect(self._set_photo_only);action_row.addWidget(self.photo_only)
-        self.reading_checked=QCheckBox('Number checked');self.reading_checked.setObjectName('meterReadingChecked')
-        self.reading_checked.setToolTip('Confirm the typed meter value matches the meter display.')
-        action_row.addWidget(self.reading_checked)
-        self.save_meter_button=QPushButton('Save meter entry');self.save_meter_button.setObjectName('saveMeterEntry')
-        self.save_meter_button.setFixedHeight(28);self.save_meter_button.clicked.connect(self._save_inline_entry);action_row.addWidget(self.save_meter_button)
-        outer.addLayout(action_row)
-        self.entry_status=FitLabel('Type a number, or upload a meter image and save it pending verification.')
-        self.entry_status.setStyleSheet('color:#a9c9d2;font:600 10px "Segoe UI";');outer.addWidget(self.entry_status)
-        self.entry_date.dateChanged.connect(self._load_inline_entry)
-        self._load_inline_entry()
-    def _choose_meter_image(self):
-        path,_=QFileDialog.getOpenFileName(self,'Select shredder hour-meter image','','Images (*.jpg *.jpeg *.png *.webp)')
-        if path:
-            self._meter_image_path=Path(path)
-            self.meter_image_name.setText(self._meter_image_path.name)
-    def _set_photo_only(self,photo_only):
-        self.entry_meter.setEnabled(not photo_only)
-        self.reading_checked.setEnabled(not photo_only)
-    def _load_inline_entry(self,*_):
-        if self.entry_store is None:return
-        day=self.entry_date.date().toString('yyyy-MM-dd');rows=self.entry_store.rows()
-        record=next((r for r in rows if r['day']==day),{})
-        previous=previous_checked(day,rows)
-        value=record.get('meter')
-        if value is None and previous:value=previous.get('meter')
-        self.entry_meter.setValue(float(value or 0))
-        self.reading_checked.setChecked(bool(record.get('checked')))
-        self.note.setText(f"Previous checked meter: {previous['meter']:,.1f} TOTAL HOURS" if previous else 'No previous checked meter. First entry will be a baseline; running hours calculate from the next checked reading.')
-    def _save_inline_entry(self):
-        if self.entry_store is None:
-            self.entry_status.setText('Meter storage is not configured.')
-            return
-        day=self.entry_date.date().toString('yyyy-MM-dd')
-        try:
-            if self.photo_only.isChecked():
-                if self._meter_image_path is None:
-                    self.entry_status.setText('Choose the meter image first. The photo will be saved pending a number.')
-                    return
-                self.entry_store.attach(day,[self._meter_image_path])
-                self.entry_status.setText('Meter image saved as pending. Enter and check its TOTAL HOURS value to calculate running hours.')
-                self._meter_image_path=None;self.meter_image_name.setText('No image selected')
-            else:
-                if not self.reading_checked.isChecked():
-                    message='NOT SAVED. Tick “Number checked” after confirming the value shown on the meter, then click Save meter entry again.'
-                    self.entry_status.setText(message)
-                    QMessageBox.warning(self,'Meter reading not saved',message)
-                    return
-                rows=self.entry_store.rows();previous=previous_checked(day,rows)
-                value=self.entry_meter.value()
-                if self._meter_image_path is not None:self.entry_store.attach(day,[self._meter_image_path])
-                self.entry_store.save(day,value,notes='Meter number checked in shredder admin panel')
-                if previous:
-                    message=f"Saved meter reading for {day}: {value:,.1f} total hours. Running hours since {previous['day']}: {value-previous['meter']:.1f} h."
-                else:
-                    message=f"Saved baseline meter reading for {day}: {value:,.1f} total hours. Running hours will calculate after the next checked reading."
-                self.entry_status.setText(message)
-                self.reading_checked.setChecked(False);self._meter_image_path=None;self.meter_image_name.setText('No image selected')
-                if self.on_saved:self.on_saved()
-                self._load_inline_entry()
-        except Exception as exc:
-            message='NOT SAVED — '+str(exc)
-            self.entry_status.setText(message)
-            QMessageBox.warning(self,'Meter reading not saved',message)
+        location=FitLabel('Enter shift readings on the main dashboard.')
+        location.setStyleSheet('color:#f1c568;font:700 11px "Segoe UI";');outer.addWidget(location)
+
     def show_result(self,data):
         data=data or {};day=data.get('day')
         self.title.setText('SHREDDER · LAST COMPLETED SHIFT · '+day if day else 'SHREDDER PERFORMANCE · SHIFT-END READINGS')
@@ -138,16 +54,20 @@ class HoursPanel(QFrame):
 
 class ShiftCloseCard(QFrame):
     """Small main-dashboard readout; editing stays behind the existing PIN."""
-    def __init__(self,open_entry,parent=None):
+    def __init__(self,open_entry,parent=None,open_settings=None):
         super().__init__(parent)
         self.setObjectName('dashboardShiftClose')
         self.setStyleSheet('QFrame#dashboardShiftClose {background:#17262b;border:1px solid #587078;border-radius:6px;}')
         outer=QVBoxLayout(self);outer.setContentsMargins(8,5,8,5);outer.setSpacing(3)
         header=QHBoxLayout()
-        self.heading=QLabel('SHREDDER OEE');self.heading.setStyleSheet('color:#f1c568;font:800 13px "Segoe UI";')
+        self.heading=FitLabel('SHREDDER OEE');self.heading.setStyleSheet('color:#f1c568;font:800 13px "Segoe UI";')
         header.addWidget(self.heading,1)
         self.button=QPushButton('Enter shift meter');self.button.setObjectName('quickShiftMeter')
         self.button.clicked.connect(open_entry);header.addWidget(self.button)
+        if open_settings is not None:
+            settings=QPushButton('OEE settings');settings.setObjectName('dashboardOeeSettings')
+            settings.setToolTip('Set target throughput, regular shift finish and planned break minutes.')
+            settings.clicked.connect(open_settings);header.addWidget(settings)
         outer.addLayout(header)
         metrics=QHBoxLayout();metrics.setSpacing(4);self.values={}
         for key,label in [('oee','OEE'),('availability','Availability'),('performance','Performance'),('quality','Quality*')]:
@@ -180,7 +100,7 @@ class ShiftCloseCard(QFrame):
         self.button.setText('View / edit shift meter' if state=='saved' else 'Enter shift meter')
 
 
-def open_shift_entry(parent,root):
+def open_shift_entry(parent,root,open_advanced=None):
     """Enter this shift's cumulative reading with one explicit save confirmation."""
     store=HoursStore(root);dialog=QDialog(parent);dialog.setWindowTitle('Shredder · close shift')
     dialog.setMinimumWidth(440);form=QFormLayout(dialog)
@@ -204,6 +124,10 @@ def open_shift_entry(parent,root):
     for button in (pending,save,done):
         button.setAutoDefault(False);buttons.addWidget(button)
     form.addRow(buttons);dialog.setTabOrder(day,meter)
+    if open_advanced is not None:
+        advanced=QPushButton('Advanced shift options');advanced.setObjectName('quickShiftAdvanced')
+        advanced.setToolTip('Set overtime minutes, record a known opening or reset, or import a photo ZIP.')
+        advanced.setAutoDefault(False);form.addRow(advanced)
     changed=False;photo=None
     def selected_day():return day.date().toString('yyyy-MM-dd')
     def load_date(*_):
@@ -261,57 +185,74 @@ def open_shift_entry(parent,root):
                 status.setText(f'Reading saved ({closing:,.1f} h). Photo not saved: {exc}');return
         load_date()
         status.setText(f'Saved and confirmed: {closing:,.1f} total h for {chosen}.')
+    def show_advanced():
+        nonlocal changed
+        if open_advanced(dialog,selected_day()):
+            changed=True;load_date()
+    if open_advanced is not None:advanced.clicked.connect(show_advanced)
     day.dateChanged.connect(load_date);photo_button.clicked.connect(attach_photo)
     pending.clicked.connect(save_photo);save.clicked.connect(save_meter);done.clicked.connect(dialog.accept)
     load_date();meter.setFocus();dialog.exec_();return changed
 
 
-def open_hours(parent,root,counts_db,source):
-    store=HoursStore(root);dialog=QDialog(parent);dialog.setWindowTitle('Shredder hours — daily readings and photos')
+def open_hours(parent,root,counts_db,source,*,allow_edit=False,start_day=None):
+    store=HoursStore(root);dialog=QDialog(parent);dialog.setWindowTitle('Shredder · advanced shift options' if allow_edit else 'Shredder · history and OEE settings')
+    changed=False
     screen=QApplication.primaryScreen().availableGeometry()
     dialog.resize(min(940,screen.width()-40),min(660,screen.height()-60));layout=QVBoxLayout(dialog)
-    info=QLabel('After each shift: select the date, enter TOTAL HOURS from the meter photo, attach photos, check and save. '
-        'The previous checked reading supplies the opening reading. Rates use OAK counts; OEE includes all counts on the shift date, including overtime. '
-        'Weekday OEE uses 05:00–17:05 less configured breaks; weekend readings are retained for meter continuity but excluded from OEE. '
-        'Extended weekday overtime needs planned minutes entered for that shift. '
-        'Class-based tonnes are estimates, and OEE quality is assumed to be 100% until rejects are recorded. '
-        'The machine meter measures actual running time; these entries never change tyre counts.')
+    info=QLabel(('Use this for overtime, a known opening reading, or a meter reset. Check the shift date and closing meter before saving. '
+        'Weekend readings preserve meter continuity but are excluded from OEE.') if allow_edit else
+        'Read-only shift history. Select a shift to view its saved photos. Enter or correct shift readings from the main dashboard.')
     info.setWordWrap(True);layout.addWidget(info)
-    setting_button=QPushButton('OEE Settings');setting_button.setFixedWidth(120);layout.addWidget(setting_button,0,Qt.AlignRight)
+    if not allow_edit:
+        setting_button=QPushButton('OEE Settings');setting_button.setFixedWidth(120);layout.addWidget(setting_button,0,Qt.AlignRight)
     table=QTableWidget(0,7);table.setHorizontalHeaderLabels(['Shift date','Meter hours','Status','Run hours','Tyres','Tyres / h','OEE'])
     table.setSelectionBehavior(QTableWidget.SelectRows);table.setSelectionMode(QTableWidget.SingleSelection)
     table.setEditTriggers(QTableWidget.NoEditTriggers);table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch);layout.addWidget(table,1)
-    editor=QWidget();editor_layout=QVBoxLayout(editor);editor_layout.setContentsMargins(0,0,0,0)
-    form=QFormLayout();day=QDateEdit();day.setCalendarPopup(True);day.setDisplayFormat('yyyy-MM-dd')
-    today=brisbane_now().date();day.setDate(QDate(today.year,today.month,today.day));day.setMaximumDate(day.date());form.addRow('Shift date',day)
-    meter=QDoubleSpinBox();meter.setDecimals(1);meter.setRange(0,10000000);meter.setSingleStep(.1);meter.setObjectName('closingMeter');meter.setToolTip('Enter the cumulative TOTAL HOURS shown on the meter. TyreTrack compares it with the previous checked reading to calculate actual hours run.')
-    form.addRow('Hour meter TOTAL HOURS (closing)',meter)
-    planned_override=QCheckBox('Enter planned production minutes (overtime/weekend/extended shift)');form.addRow('',planned_override)
-    planned_minutes=QSpinBox();planned_minutes.setRange(1,1440);planned_minutes.setSuffix(' min');planned_minutes.setEnabled(False);planned_override.toggled.connect(planned_minutes.setEnabled);form.addRow('Planned production time',planned_minutes)
-    opening_label=QLabel();form.addRow('Previous checked reading',opening_label)
-    override=QCheckBox('Enter a known opening reading / meter reset');form.addRow('',override)
-    opening=QDoubleSpinBox();opening.setDecimals(1);opening.setRange(0,10000000);opening.setEnabled(False);override.toggled.connect(opening.setEnabled);form.addRow('Manual opening (optional)',opening)
-    notes=QLineEdit();notes.setPlaceholderText('Supervisor notes; explain any opening override or meter reset');form.addRow('Notes',notes)
-    checked=QCheckBox('Shift is complete and I have checked this meter reading');checked.setObjectName('checkedReading');form.addRow('',checked)
-    editor_layout.addLayout(form);photos=QListWidget();photos.setMaximumHeight(85);editor_layout.addWidget(photos)
-    scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(editor);layout.addWidget(scroll,2)
-    actions=QHBoxLayout();attach=QPushButton('Attach meter / log photos');import_button=QPushButton('Import daily photo ZIP');save=QPushButton('Save shift reading');close=QPushButton('Close')
-    for button in [attach,import_button,save,close]:actions.addWidget(button)
+    if allow_edit:
+        editor=QWidget();editor_layout=QVBoxLayout(editor);editor_layout.setContentsMargins(0,0,0,0)
+        form=QFormLayout();day=QDateEdit();day.setCalendarPopup(True);day.setDisplayFormat('yyyy-MM-dd')
+        today=brisbane_now().date();day.setDate(QDate(today.year,today.month,today.day));day.setMaximumDate(day.date());form.addRow('Shift date',day)
+        if start_day:day.setDate(QDate.fromString(start_day,'yyyy-MM-dd'))
+        meter=QDoubleSpinBox();meter.setDecimals(1);meter.setRange(0,10000000);meter.setSingleStep(.1);meter.setObjectName('closingMeter');meter.setToolTip('Enter the cumulative TOTAL HOURS shown on the meter. TyreTrack compares it with the previous checked reading to calculate actual hours run.')
+        form.addRow('Hour meter TOTAL HOURS (closing)',meter)
+        planned_override=QCheckBox('Enter planned production minutes (overtime/weekend/extended shift)');form.addRow('',planned_override)
+        planned_minutes=QSpinBox();planned_minutes.setRange(1,1440);planned_minutes.setSuffix(' min');planned_minutes.setEnabled(False);planned_override.toggled.connect(planned_minutes.setEnabled);form.addRow('Planned production time',planned_minutes)
+        opening_label=QLabel();form.addRow('Previous checked reading',opening_label)
+        override=QCheckBox('Enter a known opening reading / meter reset');form.addRow('',override)
+        opening=QDoubleSpinBox();opening.setDecimals(1);opening.setRange(0,10000000);opening.setEnabled(False);override.toggled.connect(opening.setEnabled);form.addRow('Manual opening (optional)',opening)
+        notes=QLineEdit();notes.setPlaceholderText('Supervisor notes; explain any opening override or meter reset');form.addRow('Notes',notes)
+        checked=QCheckBox('Shift is complete and I have checked this meter reading');checked.setObjectName('checkedReading');form.addRow('',checked)
+        editor_layout.addLayout(form)
+        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(editor);layout.addWidget(scroll,2)
+    photos=QListWidget();photos.setMaximumHeight(85);layout.addWidget(photos)
+    actions=QHBoxLayout();close=QPushButton('Close')
+    if allow_edit:
+        attach=QPushButton('Attach meter / log photos');import_button=QPushButton('Import daily photo ZIP');save=QPushButton('Save shift reading')
+        for button in (attach,import_button,save):actions.addWidget(button)
+    actions.addWidget(close)
     layout.addLayout(actions);status=QLabel('');status.setWordWrap(True);layout.addWidget(status)
     pending=[];records=[]
-    def selected_day():return day.date().toString('yyyy-MM-dd')
+    def selected_day():
+        if allow_edit:return day.date().toString('yyyy-MM-dd')
+        i=table.currentRow()
+        return records[i]['day'] if 0<=i<len(records) else None
     def load_day():
-        pending.clear();checked.setChecked(False);override.setChecked(False);photos.clear()
-        by_day={r['day']:r for r in store.rows()};r=by_day.get(selected_day(),{})
-        p=previous_checked(selected_day(),list(by_day.values())) or {}
-        previous=p.get('meter') if p.get('checked') else None
-        opening_label.setText(str(previous) if previous is not None else 'Missing — save a baseline reading first, or enter a known opening')
-        meter.setValue(r.get('meter') if r.get('meter') is not None else previous or 0)
-        notes.setText(r.get('notes',''))
-        planned_override.setChecked(r.get('planned_minutes') is not None)
-        planned_minutes.setValue(int(r.get('planned_minutes') or 1))
-        if r.get('opening') is not None:override.setChecked(True);opening.setValue(r['opening'])
-        for doc in store.documents(selected_day()):
+        pending.clear();photos.clear()
+        chosen=selected_day()
+        if not chosen:return
+        if allow_edit:
+            checked.setChecked(False);override.setChecked(False)
+            by_day={r['day']:r for r in store.rows()};r=by_day.get(chosen,{})
+            p=previous_checked(chosen,list(by_day.values())) or {}
+            previous=p.get('meter') if p.get('checked') else None
+            opening_label.setText(str(previous) if previous is not None else 'Missing — save a baseline reading first, or enter a known opening')
+            meter.setValue(r.get('meter') if r.get('meter') is not None else previous or 0)
+            notes.setText(r.get('notes',''))
+            planned_override.setChecked(r.get('planned_minutes') is not None)
+            planned_minutes.setValue(int(r.get('planned_minutes') or 1))
+            if r.get('opening') is not None:override.setChecked(True);opening.setValue(r['opening'])
+        for doc in store.documents(chosen):
             photos.addItem(doc['name']);photos.item(photos.count()-1).setData(Qt.UserRole,str(store.root/doc['path']))
     def refresh():
         nonlocal records
@@ -323,10 +264,12 @@ def open_hours(parent,root,counts_db,source):
                 '—' if p['hours'] is None else f"{p['hours']:.1f}",'—' if p['tyres'] is None else f"{p['tyres']:,}",'—' if p['rate'] is None else f"{p['rate']:,.1f}",
                 '—' if oee.get('oee') is None else f"{oee['oee']:.1%}"]
             for j,text in enumerate(values):table.setItem(i,j,QTableWidgetItem(text))
+        if not allow_edit and records and table.currentRow()<0:table.selectRow(0)
         load_day()
     def select_row():
         i=table.currentRow()
-        if 0<=i<len(records):day.setDate(QDate.fromString(records[i]['day'],'yyyy-MM-dd'));load_day()
+        if allow_edit and 0<=i<len(records):day.setDate(QDate.fromString(records[i]['day'],'yyyy-MM-dd'))
+        load_day()
     def add_photos():
         paths,_=QFileDialog.getOpenFileNames(dialog,'Select meter photo and supervisor sheets','','Photos (*.jpg *.jpeg *.png *.webp)')
         for path in paths:
@@ -335,37 +278,59 @@ def open_hours(parent,root,counts_db,source):
         path=item.data(Qt.UserRole)
         if path:QDesktopServices.openUrl(QUrl.fromLocalFile(path))
     def import_photos():
+        nonlocal changed
         path,_=QFileDialog.getOpenFileName(dialog,'Import WhatsApp daily photos or reviewed readings package','','ZIP files (*.zip)')
         if not path:return
         try:
-            count,proposed=store.import_zip(path);refresh()
+            count,proposed=store.import_zip(path);changed=True;refresh()
             status.setText(f'Imported {count} photos and {proposed} proposed readings. Select a date, verify the meter against its photo, then check and save. Re-importing does not duplicate photos or overwrite checked readings.')
         except Exception as exc:QMessageBox.warning(dialog,'Import failed',str(exc))
     def save_reading():
+        nonlocal changed
         if not checked.isChecked():QMessageBox.warning(dialog,'Check the reading','Confirm that the shift is complete and the meter reading has been checked.');return
         try:
             # Evidence is retained locally even if a reading needs correction.
             store.attach(selected_day(),pending)
             store.save(selected_day(),meter.value(),notes.text(),opening.value() if override.isChecked() else None,
                 planned_minutes=planned_minutes.value() if planned_override.isChecked() else None)
-            refresh();status.setText('Saved. The dashboard will refresh; original production counts are unchanged.')
+            changed=True;refresh();status.setText('Saved. The dashboard will refresh; original production counts are unchanged.')
         except Exception as exc:QMessageBox.warning(dialog,'Reading not saved',str(exc))
     def edit_oee_settings():
-        current=store.oee_settings();settings=QDialog(dialog);settings.setWindowTitle('OEE Settings');form=QFormLayout(settings)
-        ideal=QDoubleSpinBox();ideal.setDecimals(3);ideal.setRange(0,10000);ideal.setSingleStep(.1);ideal.setSuffix(' t/h');ideal.setSpecialValueText('Not set')
-        ideal.setValue(current['ideal_tonnes_per_hour'] or 0)
-        breaks_enabled=QCheckBox('Break duration is known');breaks_enabled.setChecked(current['break_minutes'] is not None)
-        breaks=QSpinBox();breaks.setRange(0,720);breaks.setSuffix(' min per standard shift');breaks.setValue(current['break_minutes'] or 0);breaks.setEnabled(breaks_enabled.isChecked());breaks_enabled.toggled.connect(breaks.setEnabled)
-        form.addRow('Ideal full-speed throughput',ideal);form.addRow('',breaks_enabled);form.addRow('Planned break time',breaks)
-        help_text=QLabel('OEE uses EPU class-weight tonnes. Quality is set to 100% because rejects are not recorded yet. Standard shift: Brisbane 05:00–17:05.')
-        help_text.setWordWrap(True);form.addRow(help_text)
-        buttons=QHBoxLayout();save_settings=QPushButton('Save settings');cancel=QPushButton('Cancel');buttons.addWidget(save_settings);buttons.addWidget(cancel);form.addRow(buttons)
-        save_settings.clicked.connect(settings.accept);cancel.clicked.connect(settings.reject)
-        if settings.exec_():
-            try:store.save_oee_settings(ideal.value() or None,breaks.value() if breaks_enabled.isChecked() else None);refresh();status.setText('OEE settings saved.')
-            except Exception as exc:QMessageBox.warning(dialog,'OEE settings not saved',str(exc))
-    setting_button.clicked.connect(edit_oee_settings)
-    day.dateChanged.connect(load_day);table.itemSelectionChanged.connect(select_row);attach.clicked.connect(add_photos)
-    photos.itemDoubleClicked.connect(open_photo);import_button.clicked.connect(import_photos);save.clicked.connect(save_reading);close.clicked.connect(dialog.accept)
-    refresh();dialog.exec_()
+        if open_oee_settings(dialog,root):
+            refresh();status.setText('OEE settings saved.')
+    if allow_edit:
+        day.dateChanged.connect(load_day);attach.clicked.connect(add_photos)
+        import_button.clicked.connect(import_photos);save.clicked.connect(save_reading)
+    else:setting_button.clicked.connect(edit_oee_settings)
+    table.itemSelectionChanged.connect(select_row);photos.itemDoubleClicked.connect(open_photo);close.clicked.connect(dialog.accept)
+    refresh();dialog.exec_();return changed
 
+
+
+def open_oee_settings(parent,root):
+    store=HoursStore(root)
+    settings=QDialog(parent);settings.setWindowTitle('Shredder OEE settings')
+    settings.setMinimumWidth(450);form=QFormLayout(settings)
+    current=store.oee_settings()
+    ideal=QDoubleSpinBox();ideal.setObjectName('oeeIdealThroughput')
+    ideal.setDecimals(3);ideal.setRange(0,10000);ideal.setSingleStep(.1);ideal.setSuffix(' EPU t/h');ideal.setSpecialValueText('Not set')
+    ideal.setValue(current['ideal_tonnes_per_hour'] or 0)
+    finish=QTimeEdit();finish.setObjectName('oeeRegularFinish');finish.setDisplayFormat('HH:mm')
+    finish.setTimeRange(QTime(5,1),QTime(23,59));finish.setTime(QTime(5,0).addSecs(60*current['regular_shift_minutes']))
+    breaks=QSpinBox();breaks.setObjectName('oeePlannedBreaks');breaks.setRange(0,720)
+    breaks.setSuffix(' min');breaks.setValue(current['break_minutes'])
+    form.addRow('Ideal throughput',ideal);form.addRow('Weekday shift end (Brisbane)',finish)
+    form.addRow('Planned breaks per shift',breaks)
+    help_text=QLabel('The OEE shift starts at 05:00 Brisbane time. Weekends are excluded. Use 0 if the line has no scheduled breaks. For overtime on one date, use Advanced shift options from Enter shift meter. Camera counting hours are unchanged.')
+    help_text.setWordWrap(True);form.addRow(help_text)
+    status=QLabel();status.setWordWrap(True);form.addRow(status)
+    buttons=QHBoxLayout();save=QPushButton('Save settings');cancel=QPushButton('Cancel')
+    buttons.addWidget(save);buttons.addWidget(cancel);form.addRow(buttons)
+    def apply():
+        try:
+            store.save_oee_settings(ideal.value() or None,breaks.value(),QTime(5,0).secsTo(finish.time())//60)
+        except (OSError,ValueError,sqlite3.Error) as exc:
+            status.setText('Settings not saved: '+str(exc));return
+        settings.accept()
+    save.clicked.connect(apply);cancel.clicked.connect(settings.reject)
+    return settings.exec_()==QDialog.Accepted

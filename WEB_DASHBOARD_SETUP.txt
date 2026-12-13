@@ -27,6 +27,13 @@ last-update time. No camera video, emails, supervisor names/comments, raw logs,
 credentials or full database are uploaded. Weight uses the existing owner-
 specified factors (8/16/45 kg). Classification depends on the active model.
 
+Shredder OEE (view only)
+- The updated Windows publisher sends the same dated OEE, Availability,
+  Performance and Quality shown on its dashboard, or a pending reason.
+- EPU tonnes use class factors. Quality is assumed at 100% until rejects are
+  recorded. Meter values, photos, notes and editable settings stay onsite.
+- A connected older Windows build keeps sending production totals without OEE.
+
 Updates and offline behaviour
 - The onsite PC sends a small summary at most once every ten seconds.
 - Uses existing in-memory snapshots; no extra production database scans.

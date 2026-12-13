@@ -1,7 +1,7 @@
 """Outbound-only, opt-in summaries and safe dashboard stills; no remote controls."""
-import json,os,threading,time,urllib.request
+import json,math,os,threading,time,urllib.request
 from pathlib import Path
-from datetime import timezone,timedelta
+from datetime import date,timezone,timedelta
 import tyre_weight
 ORIGIN='https://tyretrack-production-live.astute-loom-2153.chatgpt.site'
 URL=ORIGIN+'/api/snapshot'
@@ -11,6 +11,32 @@ def validate_config(value):
     token=value.get('token','')
     if not isinstance(token,str) or not 32<=len(token)<=256 or any(c.isspace() for c in token):raise ValueError('Invalid connection file')
     return dict(schema=1,url=URL,token=token,enabled=bool(value.get('enabled',False)),snapshot_enabled=bool(value.get('snapshot_enabled',False)))
+
+_OEE_METRICS=('oee','availability','performance','quality')
+_OEE_PENDING={
+    'OEE pending — checked shift meter reading required':'meter_reading',
+    'OEE pending — previous checked meter reading required':'opening_reading',
+    'OEE pending — check meter readings':'invalid_readings',
+    'OEE pending — set planned break minutes in OEE settings':'planned_breaks',
+    'OEE pending — enter planned overtime minutes':'planned_overtime',
+    'OEE pending — planned time is fully covered by breaks':'planned_breaks',
+    'OEE pending — set ideal tonnes/hour in OEE settings':'ideal_throughput',
+    'OEE pending — tonnes cannot be divided by zero running hours':'zero_runtime',
+    'OEE pending — no tyres recorded; check camera coverage':'no_recorded_tyres',
+}
+
+def public_shredder_oee(item,local_day):
+    # Export only the dated percentages or a known pending code. Do not export
+    # the cumulative meter, notes, photos, runtime, internal errors or settings.
+    if not isinstance(item,dict):return None
+    try:
+        day=date.fromisoformat(item['day'])
+    except (KeyError,TypeError,ValueError):return None
+    if day>local_day or day.weekday()>=5:return None
+    vals={k:item.get(k) for k in _OEE_METRICS}
+    if all(type(v) in (int,float) and math.isfinite(v) and 0<=v<=1e9 for v in vals.values()):
+        return dict(day=day.isoformat(),state='complete',**vals)
+    return dict(day=day.isoformat(),state='pending',reason=_OEE_PENDING.get(item.get('status'),'unavailable'))
 
 def build_snapshot(live,cache,now,camera_connected=False,target=0,test_mode=False):
     if test_mode or not live or not cache:return None
@@ -66,7 +92,8 @@ def build_snapshot(live,cache,now,camera_connected=False,target=0,test_mode=Fals
                 start=item['start'].date().isoformat(),end=item['end'].date().isoformat(),
                 count=item['count'],current=item['current'],future=item.get('future',False),
                 **weight_fields(item)) for index,item in enumerate(cache.get('month_weeks',[]))]
-    return dict(schema=1,reporting_revision=2,health=health,activity=activity,captured_at=now.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'),
+    return dict(schema=1,reporting_revision=2,health=health,activity=activity,
+        shredder_oee=public_shredder_oee(cache.get('public_shredder_oee'),now.date()),captured_at=now.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'),
         today=live['daily'],this_hour=live['current_hour'],best_hour=best['count'] if best else 0,best_day=cache['best'][1],all_time=live['all_time'],
         passenger=v['counts']['passenger'],suv=v['counts']['4x4']+v['counts'].get('standard_suv',0)+v['counts'].get('heavy_4x4',0),truck=v['counts']['truck'],unclassified=0,estimated_kg=v['total_kg'],epu=v['total_epu'],
         flow=metrics['flow_per_minute'],average_hour=average_hour,

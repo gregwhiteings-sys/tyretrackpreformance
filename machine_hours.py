@@ -6,6 +6,9 @@ from datetime import date,datetime,timedelta
 from hourly_dashboard import BRISBANE,brisbane_now
 from tyre_weight import totals as weight_totals
 
+STANDARD_OEE_SHIFT_MINUTES=720  # 05:00–17:00 Brisbane; production counting keeps its own window.
+MAX_OEE_SHIFT_MINUTES=1139  # Regular end is on the same Brisbane calendar day.
+
 def previous_shift(day):
     d=date.fromisoformat(str(day))-timedelta(days=1)
     while d.weekday()>=5:d-=timedelta(days=1)
@@ -39,21 +42,30 @@ class HoursStore:
         if not self.db.exists():return []
         with self.connect() as c:return [dict(r) for r in c.execute('SELECT * FROM readings ORDER BY day DESC')]
     def oee_settings(self):
-        if not self.db.exists():return dict(ideal_tonnes_per_hour=None,break_minutes=None)
-        with self.connect() as c:values=dict(c.execute('SELECT key,value FROM settings WHERE key IN (?,?)',('ideal_tonnes_per_hour','break_minutes')))
+        values={}
+        if self.db.exists():
+            with self.connect() as c:values=dict(c.execute('SELECT key,value FROM settings WHERE key IN (?,?,?)',
+                ('ideal_tonnes_per_hour','break_minutes','regular_shift_minutes')))
         try:ideal=float(values['ideal_tonnes_per_hour']) if values.get('ideal_tonnes_per_hour') else None
         except (ValueError,TypeError):ideal=None
-        try:breaks=max(0,min(720,int(values['break_minutes']))) if values.get('break_minutes') not in (None,'') else None
-        except (ValueError,TypeError):breaks=None
-        return dict(ideal_tonnes_per_hour=ideal,break_minutes=breaks)
-    def save_oee_settings(self,ideal_tonnes_per_hour,break_minutes):
+        try:breaks=max(0,min(720,int(values.get('break_minutes') or 0)))
+        except (ValueError,TypeError):breaks=0
+        try:regular=int(values.get('regular_shift_minutes') or STANDARD_OEE_SHIFT_MINUTES)
+        except (ValueError,TypeError):regular=STANDARD_OEE_SHIFT_MINUTES
+        if not 1<=regular<=MAX_OEE_SHIFT_MINUTES:regular=STANDARD_OEE_SHIFT_MINUTES
+        return dict(ideal_tonnes_per_hour=ideal,break_minutes=breaks,regular_shift_minutes=regular)
+    def save_oee_settings(self,ideal_tonnes_per_hour,break_minutes,regular_shift_minutes=None):
         ideal=None if ideal_tonnes_per_hour in (None,'',0,0.0) else float(ideal_tonnes_per_hour)
-        breaks=None if break_minutes in (None,'') else int(break_minutes)
+        breaks=0 if break_minutes in (None,'') else int(break_minutes)
+        regular=None if regular_shift_minutes is None else int(regular_shift_minutes)
         if ideal is not None and (not math.isfinite(ideal) or not 0<ideal<=10000):raise ValueError('Ideal throughput must be greater than 0 tonnes/hour')
-        if breaks is not None and not 0<=breaks<=720:raise ValueError('Planned breaks must be between 0 and 720 minutes')
+        if not 0<=breaks<=720:raise ValueError('Planned breaks must be between 0 and 720 minutes')
+        if regular is not None and not 1<=regular<=MAX_OEE_SHIFT_MINUTES:raise ValueError('Regular shift end must be after 05:00 and on the same day')
+        if regular is not None and breaks>=regular:raise ValueError('Planned breaks must be shorter than the regular shift')
+        values=[('ideal_tonnes_per_hour','' if ideal is None else str(ideal)),('break_minutes',str(breaks))]
+        if regular is not None:values.append(('regular_shift_minutes',str(regular)))
         with self.connect() as c:
-            c.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                [('ideal_tonnes_per_hour','' if ideal is None else str(ideal)),('break_minutes','' if breaks is None else str(breaks))])
+            c.executemany('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',values)
     def documents(self,day):
         if not self.db.exists():return []
         with self.connect() as c:return [dict(r) for r in c.execute('SELECT * FROM documents WHERE day=? ORDER BY name',(day,))]
@@ -154,7 +166,7 @@ def recorded_all_day_output(db,source,day):
         except (ValueError,TypeError):continue
     return weight_totals(grouped,default_passenger=True)
 
-def recorded_out_of_shift_count(db,source,day):
+def recorded_out_of_shift_count(db,source,day,regular_shift_minutes=STANDARD_OEE_SHIFT_MINUTES):
     d=date.fromisoformat(day)
     if not Path(db).exists():return 0
     start=datetime.combine(d,datetime.min.time(),BRISBANE);end=start+timedelta(days=1);count=0
@@ -163,13 +175,13 @@ def recorded_out_of_shift_count(db,source,day):
         legacy=[r[0] for r in c.execute('SELECT ts FROM counts WHERE source=? AND metric_utc IS NULL AND substr(ts,1,10)=?',(source,d.isoformat()))]
     for epoch in epochs:
         stamp=datetime.fromtimestamp(epoch,BRISBANE);minute=stamp.hour*60+stamp.minute
-        if not (d.weekday()<5 and 300<=minute<1025):count+=1
+        if not (d.weekday()<5 and 300<=minute<300+regular_shift_minutes):count+=1
     for value in legacy:
         try:
             stamp=datetime.fromisoformat(value)
             if stamp.tzinfo is None:stamp=stamp.replace(tzinfo=BRISBANE)
             stamp=stamp.astimezone(BRISBANE);minute=stamp.hour*60+stamp.minute
-            if stamp.date()==d and not (d.weekday()<5 and 300<=minute<1025):count+=1
+            if stamp.date()==d and not (d.weekday()<5 and 300<=minute<300+regular_shift_minutes):count+=1
         except (ValueError,TypeError,OverflowError,OSError):continue
     return count
 
@@ -178,7 +190,8 @@ def oee_for_day(rows,db,source,day,settings,now=None):
     d=date.fromisoformat(day);today=(now or brisbane_now()).astimezone(BRISBANE).date()
     checked={r['day']:r for r in rows if r['checked'] and r['meter'] is not None}
     closing=checked.get(day);output=recorded_all_day_output(db,source,day)
-    overtime_count=recorded_out_of_shift_count(db,source,day)
+    regular_shift_minutes=settings.get('regular_shift_minutes',STANDARD_OEE_SHIFT_MINUTES)
+    overtime_count=recorded_out_of_shift_count(db,source,day,regular_shift_minutes)
     result=dict(day=day,status='OEE pending — checked shift meter reading required',tyres=output['total_count'],out_of_shift_tyres=overtime_count,
                 estimated_tonnes=output['total_kg']/1000,running_hours=None,planned_hours=None,
                 availability=None,performance=None,quality=1.0,oee=None,planned_minutes=None)
@@ -198,8 +211,10 @@ def oee_for_day(rows,db,source,day,settings,now=None):
     if planned is None:
         if settings.get('break_minutes') is None:
             result['status']='OEE pending — set planned break minutes in OEE settings';return result
-        standard_planned=725-settings['break_minutes']
-        if d.weekday()>=5 or overtime_count>0 or run>standard_planned/60:
+        standard_planned=regular_shift_minutes-settings['break_minutes']
+        if standard_planned<=0:
+            result['status']='OEE pending — planned time is fully covered by breaks';return result
+        if overtime_count>0 or run>standard_planned/60:
             result['status']='OEE pending — enter planned overtime minutes';return result
         planned=standard_planned
     if planned<=0:
@@ -295,7 +310,7 @@ def latest(root,db,source,now=None):
     }
     # Before today's close show the previous weekday, not whichever date
     # happens to hold the latest reading. Weekend meter entries never hide Friday OEE.
-    oee_day=day if today.weekday()<5 and (checked or (now.hour,now.minute)>=(17,5)) else previous_shift(day)
+    oee_day=day if today.weekday()<5 and (checked or now.hour*60+now.minute>=300+settings['regular_shift_minutes']) else previous_shift(day)
     dashboard_oee=result['oee'].copy() if result.get('day')==oee_day else oee_for_day(rows,db,source,oee_day,settings,now)
     if dashboard_oee.get('oee') is not None and dashboard_oee['running_hours']>0 and not dashboard_oee['tyres']:
         # A running meter and no camera counts can also mean missing coverage.

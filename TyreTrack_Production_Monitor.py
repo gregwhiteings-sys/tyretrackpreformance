@@ -3336,9 +3336,9 @@ class Main(QMainWindow):
         self.month_week_strip.setFixedHeight(72)
         counters_layout.addWidget(self.month_week_strip)
         from machine_hours_ui import HoursPanel,ShiftCloseCard
-        self.machine_hours_panel=HoursPanel(self.open_machine_hours,self,root=DATA/'machine_hours',on_saved=self.refresh_comparison_dashboard)
-        self.shift_close_card=ShiftCloseCard(self.open_quick_shift_entry,self)
-        # Keep detailed history, meter resets and OEE settings in Admin.
+        self.machine_hours_panel=HoursPanel(self.open_machine_hours,self)
+        self.shift_close_card=ShiftCloseCard(self.open_quick_shift_entry,self,open_settings=self.open_dashboard_oee_settings)
+        # Admin keeps read-only history and OEE settings; shift entry is on the dashboard.
 
         # Use the open footer area for the record-pace prompt, keeping the
         # hourly and daily totals visually uncluttered.
@@ -4868,6 +4868,7 @@ class Main(QMainWindow):
         if 'machine_hours' in result:
             self.machine_hours_panel.show_result(result['machine_hours'])
             self.shift_close_card.show_result(result['machine_hours'])
+            self._web_oee_cache=(time.monotonic(),result['machine_hours'].get('dashboard_oee'))
         if self._shift_refresh_pending:
             self._shift_refresh_pending=False
             self.refresh_comparison_dashboard()
@@ -4890,15 +4891,24 @@ class Main(QMainWindow):
         if text.startswith('OVERLAP') and hasattr(self,'review_cards'):
             self.review_cards.show_status(text)
 
+    def open_dashboard_oee_settings(self):
+        if not self._confirm_admin_pin('change shredder OEE settings'):return
+        from machine_hours_ui import open_oee_settings
+        if open_oee_settings(self,DATA/'machine_hours'):
+            if self._review_dashboard_busy:self._shift_refresh_pending=True
+            else:self.refresh_comparison_dashboard()
+
     def open_quick_shift_entry(self):
         if not self._confirm_admin_pin('save shift-end meter reading'):return
-        from machine_hours_ui import open_shift_entry
-        if open_shift_entry(self,DATA/'machine_hours'):
+        from machine_hours_ui import open_shift_entry,open_hours
+        def advanced(dialog,day):
+            return open_hours(dialog,DATA/'machine_hours',DB,OAK_NAME,allow_edit=True,start_day=day)
+        if open_shift_entry(self,DATA/'machine_hours',open_advanced=advanced):
             if self._review_dashboard_busy:self._shift_refresh_pending=True
             else:self.refresh_comparison_dashboard()
 
     def open_machine_hours(self):
-        if not self._confirm_admin_pin('shredder meter readings'):return
+        if not self._confirm_admin_pin('shredder history and OEE settings'):return
         from machine_hours_ui import open_hours
         open_hours(self,DATA/'machine_hours',DB,OAK_NAME)
         self.refresh_comparison_dashboard()
@@ -6226,6 +6236,8 @@ class Main(QMainWindow):
         from web_dashboard import build_snapshot
         cache=dict(self._dashboard_cache or {})
         cache["public_health"]=getattr(self,"_public_health",None)
+        oee_received,oee_item=getattr(self,"_web_oee_cache",(-1e9,None))
+        if time.monotonic()-oee_received<=120:cache["public_shredder_oee"]=oee_item
         payload=build_snapshot(live,cache,brisbane_now(),connected,getattr(self,"production_target",0),testing)
         publisher.request(payload)
 
