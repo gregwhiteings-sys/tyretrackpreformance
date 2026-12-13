@@ -131,7 +131,7 @@ class HoursPanel(QFrame):
         elif oee.get('status'):
             note=oee['status']
         if data.get('tonnes_rate') is not None or data.get('month_tonnes_rate') is not None:
-            note=(('OEE '+note+' · ') if oee.get('oee') is not None else (note+' · ' if oee.get('status') else ''))+'Weight estimates: passenger 8 kg · SUV/4×4 16 kg · truck 45 kg'
+            note=(('OEE '+note+' · ') if oee.get('oee') is not None else (note+' · ' if oee.get('status') else ''))+'Class factors: passenger 8 kg · SUV 12 kg · 4×4 16 kg · full-size truck 45 kg'
             unknown=data.get('unknown_weight',0);monthly=data.get('month_unknown_weight',0)
             if unknown or monthly:note+=f' · Passenger weight default: {unknown} shift / {monthly} month tyres'
         self.note.setText(note);self.note.setToolTip(data.get('error','') or note)
@@ -159,6 +159,7 @@ class ShiftCloseCard(QFrame):
         outer.addLayout(metrics)
         self.values['quality'].setToolTip('Quality assumed 100% until rejects are recorded.')
         self.oee_status=QLabel('Loading shift results…');self.meter_status=QLabel('')
+        self.oee_status.setToolTip('Tyre counts converted by class: passenger 8 kg (1 EPU), SUV 12 kg (1.5 EPU), 4×4 16 kg (2 EPU). Full-size trucks use their separate configured class factor. Not a scale reading.')
         for label in (self.oee_status,self.meter_status):
             label.setStyleSheet('color:#c9e5ef;font:600 11px "Segoe UI";');label.setWordWrap(True);outer.addWidget(label)
         self.setAccessibleName('Shredder shift close and OEE')
@@ -170,7 +171,7 @@ class ShiftCloseCard(QFrame):
         for key,value in self.values.items():
             number=item.get(key) if complete else None
             value.setText('—' if number is None else f'{number:.1%}')
-        self.oee_status.setText('Estimated tonnes · *Quality assumed 100%' if complete else
+        self.oee_status.setText('EPU tonnes (class-based) · *Quality assumed 100%' if complete else
             (item.get('status') or data.get('status') or 'OEE pending'))
         entry=data.get('shift_entry') or {};state=entry.get('state');meter=entry.get('meter')
         label={'saved':f'Saved: {meter:,.1f} total h' if meter is not None else 'Saved',
