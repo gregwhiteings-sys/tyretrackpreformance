@@ -3,7 +3,7 @@ os.environ['QT_QPA_PLATFORM']='offscreen'
 from pathlib import Path
 from contextlib import closing
 from PyQt5.QtCore import QTimer,QDate
-from PyQt5.QtWidgets import QApplication,QDialog,QDateEdit,QDoubleSpinBox,QCheckBox,QPushButton,QWidget,QVBoxLayout,QLabel
+from PyQt5.QtWidgets import QApplication,QDialog,QDateEdit,QDoubleSpinBox,QCheckBox,QPushButton,QWidget,QVBoxLayout,QLabel,QLineEdit,QFileDialog
 from machine_hours_ui import HoursPanel,open_hours
 from machine_hours import HoursStore
 app=QApplication.instance() or QApplication([])
@@ -77,6 +77,7 @@ with DatabaseTemporaryDirectory() as tmp:
     clock=datetime(2026,11,26,18,tzinfo=BRISBANE)
     m.brisbane_now=lambda:clock
     data=HoursStore(m.DATA/'machine_hours');data.save('2026-11-25',1000,now=clock);data.save('2026-11-26',1009.7,now=clock)
+    data.save_oee_settings(.01,30)
     # Core reader uses its own clock. All fixture dates are completed shifts.
     with closing(sqlite3.connect(m.DB)) as c:
         c.execute('INSERT INTO counts(ts,source,track_id,confidence,tyre_type,class_confidence,metric_utc) VALUES(?,?,?,?,?,?,?)',
@@ -86,6 +87,53 @@ with DatabaseTemporaryDirectory() as tmp:
         app.processEvents();time.sleep(.01)
     assert w.machine_hours_panel.values['hours'].text()=='9.7 h'
     assert w.machine_hours_panel.values['tyres'].text()=='1'
+    w.resize(1280,720);w.show();app.processEvents()
+    card=w.shift_close_card
+    assert card.isVisible() and '2026-11-26' in card.heading.text()
+    assert card.values['oee'].text()=='6.9%' and 'assumed 100%' in card.oee_status.text()
+    import machine_hours_ui as ui
+    from machine_hours import latest
+    ui.brisbane_now=lambda:clock
+    image=root/'quick.jpg';image.write_bytes(b'test image')
+    real_picker=QFileDialog.getOpenFileName;QFileDialog.getOpenFileName=lambda *args:(str(image),'')
+    state={'error':None,'opened':False}
+    def quick_save():
+        dialog=app.activeModalWidget()
+        try:
+            assert isinstance(dialog,QDialog)
+            date=dialog.findChild(QDateEdit,'quickShiftDate');value=dialog.findChild(QLineEdit,'quickShiftValue')
+            save=dialog.findChild(QPushButton,'quickConfirmReading')
+            assert date.date()==QDate(2026,11,26) and value.text()=='1009.7'
+            date.setDate(QDate(2026,11,24));assert not value.text()
+            save.click();assert not any(r['day']=='2026-11-24' for r in data.rows())
+            dialog.findChild(QPushButton,'quickAttachPhoto').click()
+            date.setDate(QDate(2026,11,23))
+            assert not dialog.findChild(QPushButton,'quickSavePhoto').isEnabled()
+            dialog.findChild(QPushButton,'quickAttachPhoto').click()
+            dialog.findChild(QPushButton,'quickSavePhoto').click()
+            assert data.documents('2026-11-23') and not data.rows()[-1]['checked']
+            value.setText('999,0');save.click()
+            assert data.rows()[-1]['meter']==999.0 and data.rows()[-1]['checked']
+            state['opened']=True
+        except Exception as exc:state['error']=exc
+        finally:
+            if isinstance(dialog,QDialog):dialog.accept()
+    m.Main._confirm_admin_pin=lambda *args:False
+    card.button.click();assert app.activeModalWidget() is None
+    m.Main._confirm_admin_pin=lambda *args:True
+    QTimer.singleShot(40,quick_save);card.button.click()
+    QFileDialog.getOpenFileName=real_picker
+    assert state['error'] is None,state['error']
+    assert state['opened']
+    with closing(sqlite3.connect(m.DB)) as c:assert c.execute('SELECT count(*) FROM counts').fetchone()[0]==1
+    # Saturday's reading remains separate from the weekday OEE shown on the card.
+    data.save('2026-11-27',1010.7,now=datetime(2026,11,27,18,tzinfo=BRISBANE))
+    saturday=datetime(2026,11,28,18,tzinfo=BRISBANE)
+    data.save('2026-11-28',1011.7,now=saturday)
+    report=latest(m.DATA/'machine_hours',m.DB,m.OAK_NAME,saturday)
+    assert report['shift_entry']['state']=='saved' and report['shift_entry']['day']=='2026-11-28'
+    assert report['dashboard_oee']['day']=='2026-11-27' and 'camera coverage' in report['dashboard_oee']['status']
+    card.show_result(report);assert all(value.text()=='—' for value in card.values.values())
     w.close();app.processEvents()
 print('PASS actual dashboard async reading without classification records, matching primary production source, and clean reader shutdown')
 

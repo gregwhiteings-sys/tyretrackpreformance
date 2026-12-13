@@ -3095,6 +3095,7 @@ class Main(QMainWindow):
         self.system_health_label.hide()
         counters_layout.addWidget(self.system_health_label)
         self._review_dashboard_busy=False
+        self._shift_refresh_pending=False
         self.review_dashboard_ready.connect(self.show_comparison_dashboard)
         self.review_dashboard_timer=QTimer(self);self.review_dashboard_timer.setInterval(60000)
         self.review_dashboard_timer.timeout.connect(self.refresh_comparison_dashboard)
@@ -3334,9 +3335,10 @@ class Main(QMainWindow):
         week_layout.addLayout(week_blocks)
         self.month_week_strip.setFixedHeight(72)
         counters_layout.addWidget(self.month_week_strip)
-        from machine_hours_ui import HoursPanel
+        from machine_hours_ui import HoursPanel,ShiftCloseCard
         self.machine_hours_panel=HoursPanel(self.open_machine_hours,self,root=DATA/'machine_hours',on_saved=self.refresh_comparison_dashboard)
-        # Shift-end entry and readings are available in Admin > Performance.
+        self.shift_close_card=ShiftCloseCard(self.open_quick_shift_entry,self)
+        # Keep detailed history, meter resets and OEE settings in Admin.
 
         # Use the open footer area for the record-pace prompt, keeping the
         # hourly and daily totals visually uncluttered.
@@ -3410,6 +3412,7 @@ class Main(QMainWindow):
         self.fod_badge.setFixedHeight(34)
         self.fod_badge.setStyleSheet("background:#171c22;border:1px solid #8a949e;border-radius:6px;color:#c8d0d6;font-weight:800;padding:3px 8px;")
         left.addWidget(self.fod_badge)
+        left.addWidget(self.shift_close_card)
         # Windows font metrics can make status/control rows taller. Let this
         # secondary area scroll instead of taking height from the live video.
         self.operator_controls_scroll=ControlScrollArea()
@@ -4841,19 +4844,18 @@ class Main(QMainWindow):
     def refresh_comparison_dashboard(self):
         path=DATA/'classification_review'/'reviews.sqlite3'
         if self.closing or self._review_dashboard_busy:return
-        if not path.exists() and not (DATA/'machine_hours'/'hours.sqlite3').exists() :return
-        self._review_dashboard_busy=True;day=brisbane_now().date().isoformat()
+        self._review_dashboard_busy=True;now=brisbane_now();day=now.date().isoformat()
         store=self.get_review_store() if path.exists() else None  # Resolve on GUI thread before shutdown.
         def read():
             try:
                 from classification_review import summary
                 result=summary(store.rows(day,kind='overlap',scope='production',limit=1000000) if store is not None else [])
                 from overlap_auto import corrections
-                result['automatic_overlap_added']=sum(not r['reversed'] for r in corrections(DB,day))
+                result['automatic_overlap_added']=sum(not r['reversed'] for r in corrections(DB,day)) if DB.exists() else 0
             except Exception as exc:result={'error':str(exc)}
             try:
                 from machine_hours import latest
-                result['machine_hours']=latest(DATA/'machine_hours',DB,OAK_NAME)
+                result['machine_hours']=latest(DATA/'machine_hours',DB,OAK_NAME,now)
             except Exception as exc:result['machine_hours']={'status':'Shredder readings unavailable','error':str(exc)}
             if not self.closing:self.review_dashboard_ready.emit(result)
         self._review_dashboard_thread=threading.Thread(target=read,name='review-dashboard-read',daemon=True)
@@ -4863,7 +4865,12 @@ class Main(QMainWindow):
         if self.closing:return
         self._review_dashboard_busy=False
         self.review_cards.show_result(result)
-        if 'machine_hours' in result:self.machine_hours_panel.show_result(result['machine_hours'])
+        if 'machine_hours' in result:
+            self.machine_hours_panel.show_result(result['machine_hours'])
+            self.shift_close_card.show_result(result['machine_hours'])
+        if self._shift_refresh_pending:
+            self._shift_refresh_pending=False
+            self.refresh_comparison_dashboard()
 
     def open_replay_classification_reviews(self):
         output=getattr(self,'_replay_output',None)
@@ -4882,6 +4889,13 @@ class Main(QMainWindow):
         if hasattr(self,'review_status_label'):self.review_status_label.setText(text)
         if text.startswith('OVERLAP') and hasattr(self,'review_cards'):
             self.review_cards.show_status(text)
+
+    def open_quick_shift_entry(self):
+        if not self._confirm_admin_pin('save shift-end meter reading'):return
+        from machine_hours_ui import open_shift_entry
+        if open_shift_entry(self,DATA/'machine_hours'):
+            if self._review_dashboard_busy:self._shift_refresh_pending=True
+            else:self.refresh_comparison_dashboard()
 
     def open_machine_hours(self):
         if not self._confirm_admin_pin('shredder meter readings'):return

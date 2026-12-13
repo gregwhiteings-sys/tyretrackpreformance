@@ -1,4 +1,5 @@
 """Operator shift-end entry; photos remain local and counts are read-only."""
+import re,sqlite3
 from pathlib import Path
 from datetime import datetime
 from PyQt5.QtCore import Qt,QDate,QUrl
@@ -130,10 +131,140 @@ class HoursPanel(QFrame):
         elif oee.get('status'):
             note=oee['status']
         if data.get('tonnes_rate') is not None or data.get('month_tonnes_rate') is not None:
-            note=(('OEE '+note+' · ') if oee.get('oee') is not None else (note+' · ' if oee.get('status') else ''))+'Weight estimates: passenger 8 kg · SUV/4×4 16 kg · truck 45 kg'
+            note=(('OEE '+note+' · ') if oee.get('oee') is not None else (note+' · ' if oee.get('status') else ''))+'Class factors: passenger 8 kg · SUV 12 kg · 4×4 16 kg · full-size truck 45 kg'
             unknown=data.get('unknown_weight',0);monthly=data.get('month_unknown_weight',0)
             if unknown or monthly:note+=f' · Passenger weight default: {unknown} shift / {monthly} month tyres'
         self.note.setText(note);self.note.setToolTip(data.get('error','') or note)
+
+class ShiftCloseCard(QFrame):
+    """Small main-dashboard readout; editing stays behind the existing PIN."""
+    def __init__(self,open_entry,parent=None):
+        super().__init__(parent)
+        self.setObjectName('dashboardShiftClose')
+        self.setStyleSheet('QFrame#dashboardShiftClose {background:#17262b;border:1px solid #587078;border-radius:6px;}')
+        outer=QVBoxLayout(self);outer.setContentsMargins(8,5,8,5);outer.setSpacing(3)
+        header=QHBoxLayout()
+        self.heading=QLabel('SHREDDER OEE');self.heading.setStyleSheet('color:#f1c568;font:800 13px "Segoe UI";')
+        header.addWidget(self.heading,1)
+        self.button=QPushButton('Enter shift meter');self.button.setObjectName('quickShiftMeter')
+        self.button.clicked.connect(open_entry);header.addWidget(self.button)
+        outer.addLayout(header)
+        metrics=QHBoxLayout();metrics.setSpacing(4);self.values={}
+        for key,label in [('oee','OEE'),('availability','Availability'),('performance','Performance'),('quality','Quality*')]:
+            box=QVBoxLayout();box.setSpacing(0)
+            name=QLabel(label);name.setStyleSheet('color:#c9e5ef;font:700 11px "Segoe UI";')
+            value=QLabel('—');value.setObjectName('shiftMetric_'+key)
+            value.setStyleSheet('color:#57e5ca;font:800 19px "Segoe UI";')
+            self.values[key]=value;box.addWidget(name);box.addWidget(value);metrics.addLayout(box,1)
+        outer.addLayout(metrics)
+        self.values['quality'].setToolTip('Quality assumed 100% until rejects are recorded.')
+        self.oee_status=QLabel('Loading shift results…');self.meter_status=QLabel('')
+        self.oee_status.setToolTip('Tyre counts converted by class: passenger 8 kg (1 EPU), SUV 12 kg (1.5 EPU), 4×4 16 kg (2 EPU). Full-size trucks use their separate configured class factor. Not a scale reading.')
+        for label in (self.oee_status,self.meter_status):
+            label.setStyleSheet('color:#c9e5ef;font:600 11px "Segoe UI";');label.setWordWrap(True);outer.addWidget(label)
+        self.setAccessibleName('Shredder shift close and OEE')
+
+    def show_result(self,data):
+        item=data.get('dashboard_oee') or {};day=item.get('day')
+        self.heading.setText('SHREDDER OEE · '+day if day else 'SHREDDER OEE')
+        complete=item.get('oee') is not None
+        for key,value in self.values.items():
+            number=item.get(key) if complete else None
+            value.setText('—' if number is None else f'{number:.1%}')
+        self.oee_status.setText('EPU tonnes (class-based) · *Quality assumed 100%' if complete else
+            (item.get('status') or data.get('status') or 'OEE pending'))
+        entry=data.get('shift_entry') or {};state=entry.get('state');meter=entry.get('meter')
+        label={'saved':f'Saved: {meter:,.1f} total h' if meter is not None else 'Saved',
+               'pending':'Awaiting number confirmation','missing':'Not entered'}.get(state,'Meter status unavailable')
+        self.meter_status.setText(f"Meter · {entry['day']} Brisbane · {label}" if entry.get('day') else label)
+        self.button.setText('View / edit shift meter' if state=='saved' else 'Enter shift meter')
+
+
+def open_shift_entry(parent,root):
+    """Enter this shift's cumulative reading with one explicit save confirmation."""
+    store=HoursStore(root);dialog=QDialog(parent);dialog.setWindowTitle('Shredder · close shift')
+    dialog.setMinimumWidth(440);form=QFormLayout(dialog)
+    description=QLabel('After the shift ends, type the total hours shown on the shredder meter, not hours run today. A photo is optional.')
+    description.setWordWrap(True);form.addRow(description)
+    today=brisbane_now().date().isoformat()
+    day=QDateEdit(QDate.fromString(today,'yyyy-MM-dd'));day.setCalendarPopup(True)
+    day.setDisplayFormat('yyyy-MM-dd');day.setMaximumDate(day.date());day.setObjectName('quickShiftDate')
+    form.addRow('Shift date (Brisbane)',day)
+    meter=QLineEdit();meter.setObjectName('quickShiftValue');meter.setPlaceholderText('e.g. 1234.5')
+    meter.setMaxLength(12);form.addRow('Meter TOTAL HOURS',meter)
+    prior=QLabel();prior.setWordWrap(True);form.addRow(prior)
+    photo_button=QPushButton('Attach meter photo');photo_button.setObjectName('quickAttachPhoto')
+    photo_label=QLabel();photo_label.setWordWrap(True)
+    form.addRow(photo_button,photo_label)
+    status=QLabel();status.setWordWrap(True);form.addRow(status)
+    buttons=QHBoxLayout()
+    pending=QPushButton('Save photo only');pending.setObjectName('quickSavePhoto')
+    save=QPushButton('Confirm & save reading');save.setObjectName('quickConfirmReading')
+    done=QPushButton('Close');done.setAutoDefault(False)
+    for button in (pending,save,done):
+        button.setAutoDefault(False);buttons.addWidget(button)
+    form.addRow(buttons);dialog.setTabOrder(day,meter)
+    changed=False;photo=None
+    def selected_day():return day.date().toString('yyyy-MM-dd')
+    def load_date(*_):
+        nonlocal photo
+        photo=None;pending.setEnabled(False);photo_label.setText('No new photo')
+        meter.clear();status.clear()
+        try:
+            rows=store.rows();record=next((r for r in rows if r['day']==selected_day()),{})
+            earlier=previous_checked(selected_day(),rows)
+            prior.setText(f"Previous checked meter ({earlier['day']}): {earlier['meter']:,.1f} total h." if earlier
+                else 'No previous checked reading for this shift. This may be a baseline only.')
+            if record.get('meter') is not None:
+                meter.setText(f"{record['meter']:.1f}");meter.selectAll()
+                status.setText('A confirmed reading is already saved for this date.' if record['checked'] else 'Compare the proposed reading with the meter photo before saving.')
+            count=len(store.documents(selected_day()))
+            if count:photo_label.setText(f'{count} photo(s) already saved for this date')
+        except (OSError,ValueError,sqlite3.Error) as exc:
+            status.setText('Could not load meter records: '+str(exc))
+    def attach_photo():
+        nonlocal photo
+        path,_=QFileDialog.getOpenFileName(dialog,'Choose shredder meter photo','','Images (*.jpg *.jpeg *.png *.webp)')
+        if path:photo=Path(path);photo_label.setText(photo.name);pending.setEnabled(True)
+    def save_photo():
+        nonlocal changed
+        if photo is None:return
+        try:
+            row=next((r for r in store.rows() if r['day']==selected_day()),{})
+            store.attach(selected_day(),[photo])
+        except (OSError,ValueError,sqlite3.Error) as exc:
+            status.setText('Photo not saved: '+str(exc));return
+        changed=True;load_date()
+        status.setText('Photo saved. Confirmed reading unchanged.' if row.get('checked') else 'Photo saved. OEE is pending until a reading is confirmed.')
+    def save_meter():
+        nonlocal changed
+        value=meter.text().strip().replace(',','.')
+        if not re.fullmatch(r'[0-9]+(?:\.[0-9])?',value):
+            status.setText('Reading not saved. Enter the displayed total, with up to one decimal place.');meter.setFocus();return
+        closing=float(value);chosen=selected_day()
+        try:
+            row=next((r for r in store.rows() if r['day']==chosen),{})
+            if row.get('checked') and row.get('meter')!=closing:
+                if QMessageBox.question(dialog,'Replace saved meter reading?',
+                    f"Replace {row['meter']:,.1f} h with {closing:,.1f} h for {chosen}?",
+                    QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
+            # Keep notes, reset/opening and planned overtime already entered in Admin.
+            if not row.get('checked') or row.get('meter')!=closing:
+                store.save(chosen,closing,row.get('notes') or 'Confirmed at shift close',
+                    row.get('opening'),planned_minutes=row.get('planned_minutes'))
+        except (OSError,ValueError,sqlite3.Error) as exc:
+            status.setText('Reading not saved: '+str(exc));return
+        changed=True
+        if photo is not None:
+            try:store.attach(chosen,[photo])
+            except (OSError,ValueError,sqlite3.Error) as exc:
+                status.setText(f'Reading saved ({closing:,.1f} h). Photo not saved: {exc}');return
+        load_date()
+        status.setText(f'Saved and confirmed: {closing:,.1f} total h for {chosen}.')
+    day.dateChanged.connect(load_date);photo_button.clicked.connect(attach_photo)
+    pending.clicked.connect(save_photo);save.clicked.connect(save_meter);done.clicked.connect(dialog.accept)
+    load_date();meter.setFocus();dialog.exec_();return changed
+
 
 def open_hours(parent,root,counts_db,source):
     store=HoursStore(root);dialog=QDialog(parent);dialog.setWindowTitle('Shredder hours — daily readings and photos')

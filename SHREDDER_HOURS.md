@@ -1,5 +1,7 @@
 # Shredder shift-end readings
 
+On the main dashboard, select **Enter shift meter**, enter the cumulative hours shown on the meter, then select **Confirm & save reading**. The date defaults to Brisbane today; select another date for a missed entry. A photo is optional; **Save photo only** leaves a new reading unconfirmed. Use the existing admin PIN to edit. The main card shows dated OEE, Availability, Performance and assumed Quality, or a pending reason. Detailed history, resets, overtime and OEE settings remain in **Shredder Hours / OEE** in Admin.
+
 The dashboard shows the latest checked completed shift: actual running hours,
 recorded production tyres, and recorded tyres per actual running hour. The
 hour meter was confirmed by the owner to advance only while the shredder runs.
