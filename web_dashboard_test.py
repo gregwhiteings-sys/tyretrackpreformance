@@ -77,3 +77,19 @@ assert 'estimated_kg' not in build_snapshot(live,cache,now)['hours'][0]
 assert build_snapshot(live,cache,now)['weeks']==[]
 assert build_snapshot(live,weighted,now,test_mode=True) is None
 print('PASS period class weights, monthly weeks, legacy-cache fallback and private-field exclusion')
+
+public_oee=dict(day='2026-10-29',oee=.663,availability=.85,performance=.78,quality=1,
+    meter=6741.2,notes='private-note',running_hours=9.8,estimated_tonnes=42)
+cache['public_shredder_oee']=public_oee
+snapshot=build_snapshot(live,cache,now)
+assert snapshot['shredder_oee']==dict(day='2026-10-29',state='complete',oee=.663,availability=.85,performance=.78,quality=1)
+assert '6741.2' not in json.dumps(snapshot) and 'private-note' not in json.dumps(snapshot)
+public_oee.update(oee=None,status='OEE pending — previous checked meter reading required')
+assert build_snapshot(live,cache,now)['shredder_oee']==dict(day='2026-10-29',state='pending',reason='opening_reading')
+public_oee.update(status='Untrusted file path')
+assert build_snapshot(live,cache,now)['shredder_oee']['reason']=='unavailable'
+for invalid in ('2026-11-02','2026-10-25','invalid'):
+ public_oee['day']=invalid
+ assert build_snapshot(live,cache,now)['shredder_oee'] is None
+assert build_snapshot(live,cache,now,test_mode=True) is None
+print('PASS OEE mirrors dated dashboard percentages, pending codes, privacy and date/test isolation')

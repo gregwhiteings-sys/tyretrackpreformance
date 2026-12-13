@@ -4868,6 +4868,7 @@ class Main(QMainWindow):
         if 'machine_hours' in result:
             self.machine_hours_panel.show_result(result['machine_hours'])
             self.shift_close_card.show_result(result['machine_hours'])
+            self._web_oee_cache=(time.monotonic(),result['machine_hours'].get('dashboard_oee'))
         if self._shift_refresh_pending:
             self._shift_refresh_pending=False
             self.refresh_comparison_dashboard()
@@ -6226,6 +6227,8 @@ class Main(QMainWindow):
         from web_dashboard import build_snapshot
         cache=dict(self._dashboard_cache or {})
         cache["public_health"]=getattr(self,"_public_health",None)
+        oee_received,oee_item=getattr(self,"_web_oee_cache",(-1e9,None))
+        if time.monotonic()-oee_received<=120:cache["public_shredder_oee"]=oee_item
         payload=build_snapshot(live,cache,brisbane_now(),connected,getattr(self,"production_target",0),testing)
         publisher.request(payload)
 
