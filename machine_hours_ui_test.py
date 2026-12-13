@@ -2,8 +2,8 @@ import os,tempfile,sqlite3,time
 os.environ['QT_QPA_PLATFORM']='offscreen'
 from pathlib import Path
 from contextlib import closing
-from PyQt5.QtCore import QTimer,QDate
-from PyQt5.QtWidgets import QApplication,QDialog,QDateEdit,QDoubleSpinBox,QCheckBox,QPushButton,QWidget,QVBoxLayout,QLabel,QLineEdit,QFileDialog,QListWidget,QSpinBox,QTableWidget
+from PyQt5.QtCore import QTimer,QDate,QTime
+from PyQt5.QtWidgets import QApplication,QDialog,QDateEdit,QDoubleSpinBox,QCheckBox,QPushButton,QWidget,QVBoxLayout,QLabel,QLineEdit,QFileDialog,QListWidget,QSpinBox,QTableWidget,QTimeEdit
 from machine_hours_ui import HoursPanel,open_hours
 from machine_hours import HoursStore
 app=QApplication.instance() or QApplication([])
@@ -76,7 +76,7 @@ with DatabaseTemporaryDirectory() as tmp:
     w.resize(1280,720);w.show();app.processEvents()
     card=w.shift_close_card
     assert card.isVisible() and '2026-11-26' in card.heading.text()
-    assert card.values['oee'].text()=='6.9%' and 'assumed 100%' in card.oee_status.text()
+    assert card.values['oee'].text()=='7.0%' and 'assumed 100%' in card.oee_status.text()
     import machine_hours_ui as ui
     from machine_hours import latest
     ui.brisbane_now=lambda:clock
@@ -156,6 +156,29 @@ with DatabaseTemporaryDirectory() as tmp:
     assert report['shift_entry']['state']=='saved' and report['shift_entry']['day']=='2026-11-28'
     assert report['dashboard_oee']['day']=='2026-11-27' and 'camera coverage' in report['dashboard_oee']['status']
     card.show_result(report);assert all(value.text()=='—' for value in card.values.values())
+    settings=w.shift_close_card.findChild(QPushButton,'dashboardOeeSettings')
+    assert settings is not None
+    m.Main._confirm_admin_pin=lambda *args:False
+    settings.click();assert app.activeModalWidget() is None
+    m.Main._confirm_admin_pin=lambda *args:True
+    state['settings']=False
+    def save_oee():
+        modal=app.activeModalWidget()
+        try:
+            assert modal.windowTitle()=='Shredder OEE settings'
+            clock=modal.findChild(QTimeEdit,'oeeRegularFinish')
+            assert clock.time()==QTime(17,0)
+            clock.setTime(QTime(17,10))
+            modal.findChild(QDoubleSpinBox,'oeeIdealThroughput').setValue(6)
+            modal.findChild(QSpinBox,'oeePlannedBreaks').setValue(0)
+            next(b for b in modal.findChildren(QPushButton) if b.text()=='Save settings').click()
+            state['settings']=True
+        except Exception as exc:
+            state['error']=exc
+            if modal is not None:modal.reject()
+    QTimer.singleShot(40,save_oee);settings.click()
+    assert state['error'] is None,state['error']
+    assert state['settings'] and data.oee_settings()==dict(ideal_tonnes_per_hour=6,break_minutes=0,regular_shift_minutes=730)
     w.close();app.processEvents()
 print('PASS dashboard quick entry and overtime, no Admin meter editor, history and photos preserved, and clean reader shutdown')
 

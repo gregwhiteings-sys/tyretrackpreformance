@@ -2,10 +2,10 @@
 import re,sqlite3
 from pathlib import Path
 from datetime import datetime
-from PyQt5.QtCore import Qt,QDate,QUrl
+from PyQt5.QtCore import Qt,QDate,QTime,QUrl
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (QFrame,QLabel,QVBoxLayout,QHBoxLayout,QPushButton,QDialog,
-    QFormLayout,QDateEdit,QDoubleSpinBox,QSpinBox,QCheckBox,QLineEdit,QFileDialog,QMessageBox,
+    QFormLayout,QDateEdit,QTimeEdit,QDoubleSpinBox,QSpinBox,QCheckBox,QLineEdit,QFileDialog,QMessageBox,
     QTableWidget,QTableWidgetItem,QHeaderView,QListWidget,QSizePolicy,QScrollArea,QWidget,QApplication)
 from machine_hours import HoursStore,latest,performance,previous_checked,oee_for_day
 from hourly_dashboard import brisbane_now
@@ -54,16 +54,20 @@ class HoursPanel(QFrame):
 
 class ShiftCloseCard(QFrame):
     """Small main-dashboard readout; editing stays behind the existing PIN."""
-    def __init__(self,open_entry,parent=None):
+    def __init__(self,open_entry,parent=None,open_settings=None):
         super().__init__(parent)
         self.setObjectName('dashboardShiftClose')
         self.setStyleSheet('QFrame#dashboardShiftClose {background:#17262b;border:1px solid #587078;border-radius:6px;}')
         outer=QVBoxLayout(self);outer.setContentsMargins(8,5,8,5);outer.setSpacing(3)
         header=QHBoxLayout()
-        self.heading=QLabel('SHREDDER OEE');self.heading.setStyleSheet('color:#f1c568;font:800 13px "Segoe UI";')
+        self.heading=FitLabel('SHREDDER OEE');self.heading.setStyleSheet('color:#f1c568;font:800 13px "Segoe UI";')
         header.addWidget(self.heading,1)
         self.button=QPushButton('Enter shift meter');self.button.setObjectName('quickShiftMeter')
         self.button.clicked.connect(open_entry);header.addWidget(self.button)
+        if open_settings is not None:
+            settings=QPushButton('OEE settings');settings.setObjectName('dashboardOeeSettings')
+            settings.setToolTip('Set target throughput, regular shift finish and planned break minutes.')
+            settings.clicked.connect(open_settings);header.addWidget(settings)
         outer.addLayout(header)
         metrics=QHBoxLayout();metrics.setSpacing(4);self.values={}
         for key,label in [('oee','OEE'),('availability','Availability'),('performance','Performance'),('quality','Quality*')]:
@@ -292,19 +296,8 @@ def open_hours(parent,root,counts_db,source,*,allow_edit=False,start_day=None):
             changed=True;refresh();status.setText('Saved. The dashboard will refresh; original production counts are unchanged.')
         except Exception as exc:QMessageBox.warning(dialog,'Reading not saved',str(exc))
     def edit_oee_settings():
-        current=store.oee_settings();settings=QDialog(dialog);settings.setWindowTitle('OEE Settings');form=QFormLayout(settings)
-        ideal=QDoubleSpinBox();ideal.setDecimals(3);ideal.setRange(0,10000);ideal.setSingleStep(.1);ideal.setSuffix(' t/h');ideal.setSpecialValueText('Not set')
-        ideal.setValue(current['ideal_tonnes_per_hour'] or 0)
-        breaks_enabled=QCheckBox('Break duration is known');breaks_enabled.setChecked(current['break_minutes'] is not None)
-        breaks=QSpinBox();breaks.setRange(0,720);breaks.setSuffix(' min per standard shift');breaks.setValue(current['break_minutes'] or 0);breaks.setEnabled(breaks_enabled.isChecked());breaks_enabled.toggled.connect(breaks.setEnabled)
-        form.addRow('Ideal full-speed throughput',ideal);form.addRow('',breaks_enabled);form.addRow('Planned break time',breaks)
-        help_text=QLabel('OEE uses EPU class-weight tonnes. Quality is set to 100% because rejects are not recorded yet. Standard shift: Brisbane 05:00–17:05.')
-        help_text.setWordWrap(True);form.addRow(help_text)
-        buttons=QHBoxLayout();save_settings=QPushButton('Save settings');cancel=QPushButton('Cancel');buttons.addWidget(save_settings);buttons.addWidget(cancel);form.addRow(buttons)
-        save_settings.clicked.connect(settings.accept);cancel.clicked.connect(settings.reject)
-        if settings.exec_():
-            try:store.save_oee_settings(ideal.value() or None,breaks.value() if breaks_enabled.isChecked() else None);refresh();status.setText('OEE settings saved.')
-            except Exception as exc:QMessageBox.warning(dialog,'OEE settings not saved',str(exc))
+        if open_oee_settings(dialog,root):
+            refresh();status.setText('OEE settings saved.')
     if allow_edit:
         day.dateChanged.connect(load_day);attach.clicked.connect(add_photos)
         import_button.clicked.connect(import_photos);save.clicked.connect(save_reading)
@@ -312,3 +305,32 @@ def open_hours(parent,root,counts_db,source,*,allow_edit=False,start_day=None):
     table.itemSelectionChanged.connect(select_row);photos.itemDoubleClicked.connect(open_photo);close.clicked.connect(dialog.accept)
     refresh();dialog.exec_();return changed
 
+
+
+def open_oee_settings(parent,root):
+    store=HoursStore(root)
+    settings=QDialog(parent);settings.setWindowTitle('Shredder OEE settings')
+    settings.setMinimumWidth(450);form=QFormLayout(settings)
+    current=store.oee_settings()
+    ideal=QDoubleSpinBox();ideal.setObjectName('oeeIdealThroughput')
+    ideal.setDecimals(3);ideal.setRange(0,10000);ideal.setSingleStep(.1);ideal.setSuffix(' EPU t/h');ideal.setSpecialValueText('Not set')
+    ideal.setValue(current['ideal_tonnes_per_hour'] or 0)
+    finish=QTimeEdit();finish.setObjectName('oeeRegularFinish');finish.setDisplayFormat('HH:mm')
+    finish.setTimeRange(QTime(5,1),QTime(23,59));finish.setTime(QTime(5,0).addSecs(60*current['regular_shift_minutes']))
+    breaks=QSpinBox();breaks.setObjectName('oeePlannedBreaks');breaks.setRange(0,720)
+    breaks.setSuffix(' min');breaks.setValue(current['break_minutes'])
+    form.addRow('Ideal throughput',ideal);form.addRow('Weekday shift end (Brisbane)',finish)
+    form.addRow('Planned breaks per shift',breaks)
+    help_text=QLabel('The OEE shift starts at 05:00 Brisbane time. Weekends are excluded. Use 0 if the line has no scheduled breaks. For overtime on one date, use Advanced shift options from Enter shift meter. Camera counting hours are unchanged.')
+    help_text.setWordWrap(True);form.addRow(help_text)
+    status=QLabel();status.setWordWrap(True);form.addRow(status)
+    buttons=QHBoxLayout();save=QPushButton('Save settings');cancel=QPushButton('Cancel')
+    buttons.addWidget(save);buttons.addWidget(cancel);form.addRow(buttons)
+    def apply():
+        try:
+            store.save_oee_settings(ideal.value() or None,breaks.value(),QTime(5,0).secsTo(finish.time())//60)
+        except (OSError,ValueError,sqlite3.Error) as exc:
+            status.setText('Settings not saved: '+str(exc));return
+        settings.accept()
+    save.clicked.connect(apply);cancel.clicked.connect(settings.reject)
+    return settings.exec_()==QDialog.Accepted

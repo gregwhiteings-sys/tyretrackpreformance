@@ -3337,7 +3337,7 @@ class Main(QMainWindow):
         counters_layout.addWidget(self.month_week_strip)
         from machine_hours_ui import HoursPanel,ShiftCloseCard
         self.machine_hours_panel=HoursPanel(self.open_machine_hours,self)
-        self.shift_close_card=ShiftCloseCard(self.open_quick_shift_entry,self)
+        self.shift_close_card=ShiftCloseCard(self.open_quick_shift_entry,self,open_settings=self.open_dashboard_oee_settings)
         # Admin keeps read-only history and OEE settings; shift entry is on the dashboard.
 
         # Use the open footer area for the record-pace prompt, keeping the
@@ -4890,6 +4890,13 @@ class Main(QMainWindow):
         if hasattr(self,'review_status_label'):self.review_status_label.setText(text)
         if text.startswith('OVERLAP') and hasattr(self,'review_cards'):
             self.review_cards.show_status(text)
+
+    def open_dashboard_oee_settings(self):
+        if not self._confirm_admin_pin('change shredder OEE settings'):return
+        from machine_hours_ui import open_oee_settings
+        if open_oee_settings(self,DATA/'machine_hours'):
+            if self._review_dashboard_busy:self._shift_refresh_pending=True
+            else:self.refresh_comparison_dashboard()
 
     def open_quick_shift_entry(self):
         if not self._confirm_admin_pin('save shift-end meter reading'):return
