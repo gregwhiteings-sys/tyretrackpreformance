@@ -130,6 +130,7 @@ from PyQt5.QtWidgets import (
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
+    QToolTip,
     QHeaderView,
     QVBoxLayout,
     QWidget,
@@ -3413,6 +3414,12 @@ class Main(QMainWindow):
         self.fod_badge.setStyleSheet("background:#171c22;border:1px solid #8a949e;border-radius:6px;color:#c8d0d6;font-weight:800;padding:3px 8px;")
         left.addWidget(self.fod_badge)
         left.addWidget(self.shift_close_card)
+        self.no_count_reason_btn = QPushButton("No Count Reason")
+        self.no_count_reason_btn.setObjectName("noCountReason")
+        self.no_count_reason_btn.setMinimumHeight(34)
+        self.no_count_reason_btn.setToolTip("Record why a no-count alert happened")
+        self.no_count_reason_btn.clicked.connect(self.open_no_count_reason)
+        left.addWidget(self.no_count_reason_btn)
         # Windows font metrics can make status/control rows taller. Let this
         # secondary area scroll instead of taking height from the live video.
         self.operator_controls_scroll=ControlScrollArea()
@@ -4897,6 +4904,79 @@ class Main(QMainWindow):
         if open_oee_settings(self,DATA/'machine_hours'):
             if self._review_dashboard_busy:self._shift_refresh_pending=True
             else:self.refresh_comparison_dashboard()
+
+    def open_no_count_reason(self):
+        """Use the same pending incidents and reports as supervisor email replies."""
+        try:
+            with no_count_replies.db_connection(DB) as con:
+                no_count_replies.ensure_table(con)
+                since = (brisbane_now().date() - timedelta(days=6)).isoformat()
+                incidents = con.execute(
+                    "SELECT incident_id, started_brisbane FROM supervisor_no_count "
+                    "WHERE status='AWAITING RESPONSE' AND started_brisbane>=? "
+                    "ORDER BY started_brisbane DESC, incident_id DESC", (since,)
+                ).fetchall()
+        except sqlite3.Error:
+            QMessageBox.warning(self, "No Count Reason", "Couldn't load alerts. Please try again.")
+            return
+        if not incidents:
+            QMessageBox.information(self, "No Count Reason", "No alerts from the last 7 days need a reason.")
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("No Count Reason")
+        dialog.setMinimumWidth(380)
+        layout = QVBoxLayout(dialog)
+        intro = QLabel("Why did counting stop? Pick a reason to save it.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        choice = QComboBox()
+        choice.setObjectName("noCountIncident")
+        for incident, started in incidents:
+            choice.addItem(f"{started} (Brisbane)", incident)
+        layout.addWidget(choice)
+
+        note = QLineEdit()
+        note.setObjectName("noCountNote")
+        note.setPlaceholderText("Optional note")
+        note.setMaxLength(1000)
+        layout.addWidget(note)
+        status = QLabel("")
+        status.setWordWrap(True)
+
+        def save(reason):
+            comment = note.text().strip()
+            incident = choice.currentData()
+            try:
+                saved = no_count_replies.record_reply(
+                    DB, incident, reason, "Dashboard entry", comment, f"dashboard:{incident}"
+                )
+            except sqlite3.Error:
+                status.setText("Couldn't save. Your note is still here; please try again.")
+                return
+            if not saved:
+                status.setText("This alert was already answered or is no longer available. Close and reopen to refresh.")
+                return
+            dialog.accept()
+
+        reasons = QGridLayout()
+        for idx, reason in enumerate(("Shredder stopped", "No tyres to feed", "Conveyor stopped",
+                                      "Blockage", "Maintenance", "Scheduled break",
+                                      "Camera issue", "Other / not sure")):
+            button = QPushButton(reason)
+            button.setAutoDefault(False)
+            button.setMinimumHeight(37)
+            button.clicked.connect(lambda checked=False, value=reason: save(value))
+            reasons.addWidget(button, idx // 2, idx % 2)
+        layout.addLayout(reasons)
+        layout.addWidget(status)
+        cancel = QPushButton("Cancel")
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(dialog.reject)
+        layout.addWidget(cancel)
+        if dialog.exec_() == QDialog.Accepted:
+            QToolTip.showText(self.no_count_reason_btn.mapToGlobal(QPoint(0, 0)),
+                              "No-count reason saved", self.no_count_reason_btn)
 
     def open_quick_shift_entry(self):
         if not self._confirm_admin_pin('save shift-end meter reading'):return
