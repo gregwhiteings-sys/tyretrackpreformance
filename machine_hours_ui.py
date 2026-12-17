@@ -60,7 +60,7 @@ class ShiftCloseCard(QFrame):
         self.setStyleSheet('QFrame#dashboardShiftClose {background:#17262b;border:1px solid #587078;border-radius:6px;}')
         outer=QVBoxLayout(self);outer.setContentsMargins(8,5,8,5);outer.setSpacing(3)
         header=QHBoxLayout()
-        self.heading=FitLabel('SHREDDER OEE');self.heading.setStyleSheet('color:#f1c568;font:800 13px "Segoe UI";')
+        self.heading=FitLabel('CONVEYOR FEED OEE');self.heading.setStyleSheet('color:#f1c568;font:800 13px "Segoe UI";')
         header.addWidget(self.heading,1)
         self.button=QPushButton('Enter shift meter');self.button.setObjectName('quickShiftMeter')
         self.button.clicked.connect(open_entry);header.addWidget(self.button)
@@ -82,17 +82,18 @@ class ShiftCloseCard(QFrame):
         self.oee_status.setToolTip('Tyre counts converted by class: passenger 8 kg (1 EPU), SUV 12 kg (1.5 EPU), 4×4 16 kg (2 EPU). Full-size trucks use their separate configured class factor. Not a scale reading.')
         for label in (self.oee_status,self.meter_status):
             label.setStyleSheet('color:#c9e5ef;font:600 11px "Segoe UI";');label.setWordWrap(True);outer.addWidget(label)
-        self.setAccessibleName('Shredder shift close and OEE')
+        self.setAccessibleName('Conveyor feed OEE and optional shredder meter')
 
     def show_result(self,data):
-        item=data.get('dashboard_oee') or {};day=item.get('day')
-        self.heading.setText('SHREDDER OEE · '+day if day else 'SHREDDER OEE')
+        from production_support import feed_oee_text
+        item=data.get('feed_oee') or {'status':'Waiting for feed observations'}
+        day=item.get('day')
+        self.heading.setText('CONVEYOR FEED OEE · '+day if day else 'CONVEYOR FEED OEE')
         complete=item.get('oee') is not None
         for key,value in self.values.items():
             number=item.get(key) if complete else None
             value.setText('—' if number is None else f'{number:.1%}')
-        self.oee_status.setText('EPU tonnes (class-based) · *Quality assumed 100%' if complete else
-            (item.get('status') or data.get('status') or 'OEE pending'))
+        self.oee_status.setText(feed_oee_text(item))
         entry=data.get('shift_entry') or {};state=entry.get('state');meter=entry.get('meter')
         label={'saved':f'Saved: {meter:,.1f} total h' if meter is not None else 'Saved',
                'pending':'Awaiting number confirmation','missing':'Not entered'}.get(state,'Meter status unavailable')
