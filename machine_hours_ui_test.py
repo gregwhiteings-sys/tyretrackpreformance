@@ -76,7 +76,13 @@ with DatabaseTemporaryDirectory() as tmp:
     w.resize(1280,720);w.show();app.processEvents()
     card=w.shift_close_card
     assert card.isVisible() and '2026-11-26' in card.heading.text()
-    assert card.values['oee'].text()=='7.0%' and 'assumed 100%' in card.oee_status.text()
+    assert card.values['oee'].text()=='—' and 'scheduled breaks' in card.oee_status.text()
+    card.show_result(dict(shift_entry={'day':'2026-11-26','state':'missing'},
+        feed_oee=dict(day='2026-11-26',oee=.685,availability=.796,performance=.86,quality=1.,
+                      feed_minutes=573.14,no_feed_minutes=146.86,unknown_minutes=0.,ideal=6.,live=True)))
+    assert card.values['oee'].text()=='68.5%' and 'assumed 100%' in card.oee_status.text()
+    assert 'Not entered' in card.meter_status.text() and 'Live estimate' in card.oee_status.text()
+    card.show_result({'shift_entry': {'day':'2026-11-26','state':'saved','meter':1009.7}})
     import machine_hours_ui as ui
     from machine_hours import latest
     ui.brisbane_now=lambda:clock
