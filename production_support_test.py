@@ -63,3 +63,39 @@ with tempfile.TemporaryDirectory() as folder:
  timer.stop()
  assert 'error' in service.snapshot()
 print('PASS WAL backup/restore and ZIP integrity, private config scope, idempotent daily backup, health minute coalescing, timeline distinctions, test isolation, no overlap and Qt heartbeat during blocked backup')
+
+from production_support import conveyor_feed_oee, feed_oee_for_shift
+from math import isclose
+start=now.replace(hour=5)
+at=lambda m:start+timedelta(minutes=m)
+observed=[dict(at=at(m).isoformat(),camera='online',ai_age=.4) for m in range(120)]
+# Exclude the first half-hour; counts then arrive continuously through minute 119.
+events=[(at(m),'passenger') for m in range(30,120) for _ in range(10)]
+result=conveyor_feed_oee(events,observed,start,at(120))
+assert result['feed_minutes']==90 and result['no_feed_minutes']==30 and result['unknown_minutes']==0
+assert isclose(result['estimated_tonnes'],7.2) and isclose(result['availability'],.75)
+assert isclose(result['performance'],.8) and isclose(result['oee'],.6)
+assert conveyor_feed_oee(events,observed,start,at(60))['feed_minutes']==30
+# A stale camera is not a stop; a contiguous 10-minute unhealthy opening is unknown.
+stale=[{**o,'camera':'stale'} if i<10 else o for i,o in enumerate(observed)]
+result=conveyor_feed_oee(events,stale,start,at(120))
+assert result['no_feed_minutes']==20 and result['unknown_minutes']==10
+assert isclose(result['oee'],7.2/11)
+assert conveyor_feed_oee(events,observed[13:],start,at(120))['oee'] is None
+assert conveyor_feed_oee(events,[],start,at(120))['oee'] is None
+assert conveyor_feed_oee([],observed,start,at(120))['oee']==0
+assert conveyor_feed_oee(events+[(at(120),'truck')],observed,start,at(120))['tyres']==900
+with tempfile.TemporaryDirectory() as folder:
+ root=Path(folder);db=root/'test.db'
+ (root/'system_health').mkdir()
+ (root/'system_health'/f'{start.date()}.json').write_text(json.dumps(observed))
+ with closing(sqlite3.connect(db)) as con:
+  con.execute('CREATE TABLE counts(source TEXT, ts TEXT, metric_utc REAL, tyre_type TEXT)')
+  con.executemany('INSERT INTO counts VALUES(?,?,?,?)',[('oak',t.isoformat(),t.timestamp(),k) for t,k in events])
+  settings=dict(regular_shift_minutes=120, break_minutes=0, ideal_tonnes_per_hour=None)
+  assert isclose(feed_oee_for_shift(con,db,'oak',at(120),settings)['oee'],.6)
+  assert feed_oee_for_shift(con,db,'oak',at(100),settings)['live']
+  assert not feed_oee_for_shift(con,db,'oak',at(180),settings)['live']
+  assert feed_oee_for_shift(con,db,'oak',at(120)+timedelta(days=5),settings)['status']=='Weekends excluded'
+  assert feed_oee_for_shift(con,db,'oak',at(120),{**settings,'break_minutes':15})['oee'] is None
+print('PASS: conveyor OEE works without a meter, uses elapsed time, clips overtime and separates camera outages')
