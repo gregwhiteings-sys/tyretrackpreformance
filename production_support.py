@@ -138,3 +138,111 @@ class SupportService:
         thread=self.thread
         if thread:thread.join(timeout)
         return not thread or not thread.is_alive()
+
+
+def conveyor_feed_oee(events, observations, start, end, ideal=6.0):
+    """Estimate feed OEE from count gaps during observed production only.
+
+    Healthy samples mark minute buckets, not a mechanical running signal.
+    A stale/missing/paused minute breaks continuity. Use exact count times
+    for gaps >=10 minutes inside each uninterrupted observed interval.
+    """
+    from collections import Counter
+    from math import isfinite
+    from tyre_weight import totals
+
+    elapsed = max(0., (end-start).total_seconds())
+    result = dict(day=start.date().isoformat(), start=start.isoformat(), end=end.isoformat(),
+        elapsed_minutes=elapsed/60, unknown_minutes=elapsed/60, no_feed_minutes=0.,
+        feed_minutes=0., tyres=0, estimated_tonnes=0., availability=None,
+        performance=None, quality=1., oee=None, ideal=ideal, status='Waiting for the shift to start')
+    if elapsed < 60:
+        return result
+    minute = timedelta(minutes=1)
+    buckets = {}
+    for item in observations:
+        try:
+            at = datetime.fromisoformat(item['at']).astimezone(start.tzinfo)
+            if not start <= at <= end or item.get('testing'):
+                continue
+            slot = at.replace(second=0, microsecond=0)
+            age = item.get('ai_age')
+            healthy = (item.get('camera') == 'online' and item.get('feed_monitoring', True)
+                and type(age) in (int, float) and 0 <= age <= 10)
+            if slot not in buckets or at >= buckets[slot][0]:
+                buckets[slot] = (at, healthy)
+        except (TypeError, ValueError, KeyError, OverflowError):
+            continue
+    windows = []
+    for slot, (_, healthy) in sorted(buckets.items()):
+        if not healthy or slot >= end:
+            continue
+        a, b = max(start, slot), min(end, slot+minute)
+        if windows and windows[-1][1] == a:
+            windows[-1] = (windows[-1][0], b)
+        else:
+            windows.append((a, b))
+    observed = sum((b-a).total_seconds() for a,b in windows)
+    idle = 0.
+    weights = Counter()
+    events = iter(sorted((t,kind) for t,kind in events if start <= t < end))
+    event = next(events, None)
+    for a,b in windows:
+        previous = a
+        while event and event[0] < b:
+            at, kind = event
+            if at >= a:
+                weights[kind] += 1
+                gap = (at-previous).total_seconds()
+                if gap >= 600: idle += gap
+                previous = at
+            event = next(events, None)
+        gap = (b-previous).total_seconds()
+        if gap >= 600: idle += gap
+    feed = max(0., observed-idle)
+    weight = totals(weights, default_passenger=True)
+    tonnes = weight['total_kg']/1000
+    result.update(unknown_minutes=max(0.,elapsed-observed)/60, no_feed_minutes=idle/60,
+                  feed_minutes=feed/60, tyres=weight['total_count'], estimated_tonnes=tonnes)
+    if observed/elapsed < .90:
+        result['status'] = 'Pending: less than 90% camera/counting coverage'
+    elif not isinstance(ideal,(int,float)) or not isfinite(ideal) or ideal<=0:
+        result['status'] = 'Set a positive EPU tonnes/hour target in OEE settings'
+    elif feed<=0 and tonnes:
+        result['status'] = 'Pending: counts recorded but no measurable feed time'
+    else:
+        result.update(availability=feed/observed,
+            performance=tonnes/(ideal*feed/3600) if feed else 0.,
+            oee=tonnes/(ideal*observed/3600),
+            status='Estimated · quality assumed 100%')
+    return result
+
+
+def feed_oee_for_shift(con, db, source, now, settings):
+    """Regular Brisbane weekday shift, clipped at the time of calculation."""
+    from management_reports import read_events
+    start = now.replace(hour=5, minute=0, second=0, microsecond=0)
+    close = start+timedelta(minutes=settings['regular_shift_minutes'])
+    end = max(start, min(now, close))
+    ideal = settings['ideal_tonnes_per_hour']
+    if ideal is None:
+        ideal = 6.0  # Starting target approved for the conveyor estimate.
+    if now.weekday() >= 5 or settings['break_minutes']:
+        result = conveyor_feed_oee([], [], start, start, ideal)
+        result['status'] = ('Weekends excluded' if now.weekday() >= 5 else
+            'Pending: scheduled breaks need start and end times to avoid double deduction')
+        return result
+    events = read_events(con, source, start, end, regular_only=False) if end>start else []
+    samples = read_observations(Path(db).parent/'system_health', start, end) if end>start else []
+    result = conveyor_feed_oee(events, samples, start, end, ideal)
+    result['live'] = now<close
+    return result
+
+
+def feed_oee_text(item):
+    value = item.get('oee')
+    if value is None:
+        return item['status']
+    return (f"{'Live' if item.get('live') else 'Shift'} estimate · Feed {item['feed_minutes']/60:.2f} h · "
+            f"No feed {item['no_feed_minutes']:.0f} min · Unknown {item['unknown_minutes']:.0f} min · "
+            f"Target {item['ideal']:g} t/h · *Quality assumed 100%")
