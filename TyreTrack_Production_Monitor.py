@@ -6726,7 +6726,8 @@ class Main(QMainWindow):
             recording='auto '+getattr(source,'training_recording_status','waiting')
         stamp=brisbane_now()
         sample=dict(at=stamp.isoformat(),testing=testing,camera=camera,preview_age=preview_age,ai_age=ai_age,recording=recording,frames=getattr(worker,'processing_frame',0))
-        sample['feed_monitoring']=bool(running and worker.counting_enabled and not worker.operator_paused)
+        sample['feed_monitoring']=bool(running and getattr(worker,'counting_enabled',False)
+                                       and not getattr(worker,'operator_paused',False))
         self._support.request(sample)
         result=self._support.snapshot()
         age=lambda v:'—' if v is None else f'{max(0,v):.1f}s'
