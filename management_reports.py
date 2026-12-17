@@ -25,7 +25,7 @@ def previous_workday(day):
     while day.weekday()>4:day-=timedelta(days=1)
     return day
 
-def read_events(con,source,start,end):
+def read_events(con,source,start,end,regular_only=True):
     rows=con.execute('SELECT ts,metric_utc,tyre_type FROM counts WHERE source=? AND '
         '((metric_utc>=? AND metric_utc<?) OR (metric_utc IS NULL AND ts>=? AND ts<?))',
         (source,start.timestamp(),end.timestamp(),start.date().isoformat(),(end.date()+timedelta(days=1)).isoformat()))
@@ -33,7 +33,7 @@ def read_events(con,source,start,end):
     for ts,epoch,kind in rows:
         try:
             stamp=local_stamp(ts,epoch)
-            if start<=stamp<end and stamp.weekday()<5 and (5,0)<=(stamp.hour,stamp.minute)<(17,5):
+            if start<=stamp<end and (not regular_only or (stamp.weekday()<5 and (5,0)<=(stamp.hour,stamp.minute)<(17,5))):
                 events.append((stamp,'passenger' if category(kind)=='unknown' else category(kind)))
         except (TypeError,ValueError,OverflowError,OSError):pass
     return sorted(events)
@@ -148,9 +148,19 @@ def collect(db,source,now=None,weekly=False,incidents_dir=None,recordings_dir=No
     # Weekday OEE covers the entire Brisbane date, including overtime after
     # 17:05. Saturday/Sunday output is intentionally excluded from OEE.
     oee=report_oee(Path(db).parent/'machine_hours',db,source,start,now,now)
+    from production_support import feed_oee_for_shift
+    from machine_hours import HoursStore
+    feed_settings=HoursStore(Path(db).parent/'machine_hours').oee_settings()
+    feed_oee=[]
+    with closing(sqlite3.connect(db,timeout=15)) as con:
+        for minute_day in range(5 if weekly else 1):
+            day=start+timedelta(days=minute_day)
+            if day.date()<=now.date() and day.weekday()<5:
+                cutoff=now if day.date()==now.date() else day.replace(hour=23,minute=59)
+                feed_oee.append(feed_oee_for_shift(con,db,source,cutoff,feed_settings))
     complete=now>=close and (weekly or now.weekday()<5)
     delta=((len(events)-len(previous))/len(previous)*100) if complete and previous else None
-    return dict(oee=oee,running_hours=running_hours,automatic_overlap_added=len(auto_overlap),overlap_adjustments=adjustments,adjustment_error=adjustment_error,confirmed_missed=confirmed_missed,
+    return dict(oee=oee,feed_oee=feed_oee,running_hours=running_hours,automatic_overlap_added=len(auto_overlap),overlap_adjustments=adjustments,adjustment_error=adjustment_error,confirmed_missed=confirmed_missed,
         reviewed_total=None if adjustment_error else len(events)+confirmed_missed,activity=activity,production_projections=production_projections,monthly_forecast=monthly_forecast,weekly=weekly,source=source,start=start.isoformat(),end=end.isoformat(),as_of=now.isoformat(),complete=complete,
         total=len(events),types=dict(kinds),weight=weight,slots=slots,weekdays=weekdays,best=best,
         average_hour=len(events)*60/minutes if minutes else 0,flow_minute=len(events)/minutes if minutes else 0,
@@ -172,7 +182,12 @@ def commentary(r):
     text+=f" {len(r['no_count_gaps'])} count {'gap' if len(r['no_count_gaps'])==1 else 'gaps'} of 10+ minutes; {pending} supervisor {'response' if pending==1 else 'responses'} outstanding."
     from machine_hours import running_hours_text
     oee=r.get('oee',{});value=oee.get('oee')
-    if value is None:text+=' OEE pending checked meter/settings coverage.'
+    feed=r.get('feed_oee',[])
+    if not r['weekly'] and feed:
+        estimate=feed[0].get('oee')
+        if estimate is not None:text+=f" Estimated conveyor feed OEE {estimate:.1%}."
+        else:text+=' Conveyor feed OEE: '+feed[0]['status']+'.'
+    if value is None:text+=' Meter-based shredder OEE pending.'
     else:text+=f" OEE {value:.1%} over {oee['matched_shifts']}/{oee['expected_shifts']} checked shifts, with quality assumed 100%."
     return text+' '+running_hours_text(r.get('running_hours'))
 
@@ -248,6 +263,13 @@ def write_csv(r,path):
                     item['running_hours'] if item['running_hours'] is not None else '', '', '', '',
                     item['availability'] if item['availability'] is not None else '',item['performance'] if item['performance'] is not None else '',
                     item['quality'] if item['quality'] is not None else '',item['oee'] if item['oee'] is not None else ''])
+        from production_support import feed_oee_text
+        for item in r.get('feed_oee',[]):
+            val=lambda key: item[key] if item.get(key) is not None else ''
+            legacy_row(['FEED_OEE_SHIFT',item['day'],item['start'],item['end'],item['tyres'],'','','',
+                '',item['estimated_tonnes']*1000,'',safe_csv(feed_oee_text(item)),
+                item['estimated_tonnes'],item['feed_minutes']/60,'','','',
+                val('availability'),val('performance'),val('quality'),val('oee')])
         for a in r.get('overlap_adjustments',[]):
             row('CONFIRMED_MISSED',start=a['stamp'],count=a['quantity'],types={a['tyre_type']:a['quantity']},details=f"Review {a['id']}; revision {a['revision']}; {a['reviewer']}; {a['notes']}")
         row('AUTOMATIC_OVERLAP_INCLUDED',r['start'][:10],count=r.get('automatic_overlap_added',0),details='Already included in PERIOD_TOTAL; Overlap correction assumes two tyres, adds one tyre using the passenger weight default. Do not add again.')
@@ -398,8 +420,8 @@ def write_pdf(r,path,logo=None):
         story.append(p('Checked closing meter less opening/prior working-shift meter. Missing or unchecked readings and unfinished shifts are not treated as zero. No-count gaps are not running-hour measurements.'))
     oee=r.get('oee',{})
     if oee:
-        story.append(heading('Overall equipment effectiveness (OEE)'))
-        story.append(p('OEE uses class-based EPU weight estimates, not scale measurements. Quality is assumed to be 100% because rejects are not recorded. Availability uses checked meter run hours divided by planned production time; standard weekdays use 05:00–17:05 less configured breaks. Weekday overtime requires planned minutes in the shift record. Weekends are excluded from OEE.'))
+        story.append(heading('Meter-based shredder OEE'))
+        story.append(p('OEE uses class-based EPU weight estimates, not scale measurements. Quality is assumed to be 100% because rejects are not recorded. Availability uses checked meter run hours divided by planned production time; regular shift length and breaks come from OEE settings. Weekday overtime requires planned minutes in the shift record. Weekends are excluded from OEE.'))
         pct=lambda n:'Pending' if n is None else f'{n:.1%}'
         story.append(table([['OEE','Availability','Performance','Quality','Ideal t/h','Breaks','Matched shifts'],
             [pct(oee.get('oee')),pct(oee.get('availability')),pct(oee.get('performance')),pct(oee.get('quality')),
@@ -410,6 +432,14 @@ def write_pdf(r,path,logo=None):
             details.append([item['day'],pct(item['oee']),pct(item['availability']),pct(item['performance']),pct(item['quality']),
                 f"{item['estimated_tonnes']:.3f}",item['status']])
         if len(details)>1:story.append(table(details,[width*.14,width*.11,width*.14,width*.14,width*.11,width*.14,width*.22]))
+    feed=r.get('feed_oee',[])
+    if feed:
+        from production_support import feed_oee_text
+        story += [heading('Estimated conveyor feed OEE'),
+            p('No shredder meter required. Deductions are observed no-count gaps of 10 minutes or more. Camera outages, pauses and unobserved minutes are excluded from the estimate; less than 90% coverage leaves OEE pending. No feed does not prove the conveyor stopped.'),
+            table([['Date','Feed OEE','Feed h','No feed min','Unknown min']]+[
+                [x['day'],'Pending' if x['oee'] is None else f"{x['oee']:.1%}",f"{x['feed_minutes']/60:.2f}",f"{x['no_feed_minutes']:.0f}",f"{x['unknown_minutes']:.0f}"] for x in feed],[width*.22,width*.18,width*.20,width*.20,width*.20])]
+        story.extend(p(x['day']+': '+feed_oee_text(x)) for x in feed)
     story += [heading('Daily production weight'),table([['Date','Tyres','Estimated kg','Estimated tonnes']]+[[x['date'],'Upcoming' if x['future'] else x['count'],'—' if x['future'] else totals(x['types'])['total_kg'],'—' if x['future'] else f"{totals(x['types'])['total_kg']/1000:,.3f}"] for x in r['weekdays']],[width*.28,width*.2,width*.26,width*.26])]
     if r.get('activity'):
         story += [heading('Production activity timeline'),p('Green/activity: counts recorded. No counts observed: telemetry exists but no tyres counted. Camera issue: stale preview observed. Unobserved: no health history available. None establishes the reason for conveyor downtime.'),table([['Brisbane period','Tyres','Observation']]+[[slot['start'][:10]+' '+slot['start'][11:16]+'–'+slot['end'][11:16],slot['count'],slot['state']] for slot in r['activity']],[width*.45,width*.15,width*.40])]
