@@ -4864,6 +4864,16 @@ class Main(QMainWindow):
                 from machine_hours import latest
                 result['machine_hours']=latest(DATA/'machine_hours',DB,OAK_NAME,now)
             except Exception as exc:result['machine_hours']={'status':'Shredder readings unavailable','error':str(exc)}
+            try:
+                from contextlib import closing
+                from machine_hours import HoursStore
+                from production_support import feed_oee_for_shift
+                settings=HoursStore(DATA/'machine_hours').oee_settings()
+                with closing(sqlite3.connect(DB,timeout=5)) as con:
+                    result['feed_oee']=feed_oee_for_shift(con,DB,OAK_NAME,now,settings)
+            except Exception:
+                result['feed_oee']={'status':'Feed OEE unavailable; check camera history'}
+                log("Feed OEE calculation failed:\n"+traceback.format_exc())
             if not self.closing:self.review_dashboard_ready.emit(result)
         self._review_dashboard_thread=threading.Thread(target=read,name='review-dashboard-read',daemon=True)
         self._review_dashboard_thread.start()
@@ -4874,7 +4884,7 @@ class Main(QMainWindow):
         self.review_cards.show_result(result)
         if 'machine_hours' in result:
             self.machine_hours_panel.show_result(result['machine_hours'])
-            self.shift_close_card.show_result(result['machine_hours'])
+            self.shift_close_card.show_result({**result['machine_hours'],'feed_oee':result.get('feed_oee')})
             self._web_oee_cache=(time.monotonic(),result['machine_hours'].get('dashboard_oee'))
         if self._shift_refresh_pending:
             self._shift_refresh_pending=False
@@ -6716,6 +6726,8 @@ class Main(QMainWindow):
             recording='auto '+getattr(source,'training_recording_status','waiting')
         stamp=brisbane_now()
         sample=dict(at=stamp.isoformat(),testing=testing,camera=camera,preview_age=preview_age,ai_age=ai_age,recording=recording,frames=getattr(worker,'processing_frame',0))
+        sample['feed_monitoring']=bool(running and getattr(worker,'counting_enabled',False)
+                                       and not getattr(worker,'operator_paused',False))
         self._support.request(sample)
         result=self._support.snapshot()
         age=lambda v:'—' if v is None else f'{max(0,v):.1f}s'
