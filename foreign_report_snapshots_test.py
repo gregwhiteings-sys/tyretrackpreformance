@@ -32,10 +32,11 @@ with tempfile.TemporaryDirectory() as tmp:
   pdf=PdfReader(paths['pdf']);text=''.join(page.extract_text() for page in pdf.pages)
   assert '30 Oct 2026 10:12:34' in text and 'Brisbane (UTC+10)' in text
   assert text.count('Snapshot unavailable')==2
+  assert 'metal_object' not in text and 'Foreign object' in text
   assert sum(len(page.images) for page in pdf.pages)==expected_images
   assert ('29 Oct 2026 10:11:12' in text)==weekly
   msg=make_email(('sender@example.com','test','manager@example.com'),report,paths)
-  assert 'timestamped foreign-alert snapshots' in msg.get_body(preferencelist=('html',)).get_content()
+  assert 'Conveyor Feed OEE' in msg.get_body(preferencelist=('html',)).get_content()
   attachment=next(p for p in msg.iter_attachments() if p.get_content_type()=='application/pdf')
   assert attachment.get_payload(decode=True)==paths['pdf'].read_bytes()
   assert report['total']==0

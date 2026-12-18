@@ -33,7 +33,8 @@ with tempfile.TemporaryDirectory() as folder:
   r,p=build_briefing(db,'oak',root/'reports',stamp.replace(hour=10),weekly)
   assert r['total']==1 and r['confirmed_missed']==1 and r['reviewed_total']==2
   text=''.join(page.extract_text() for page in PdfReader(p['pdf']).pages)
-  assert 'reviewed total: 2' in text and 'One tyre missed in clip' in text
+  assert 'Reviewed count: 2' in text and '1 confirmed missed tyres' in text
+  assert 'One tyre missed in clip' in p['csv'].read_text()
  assert store.adjust_overlap('event',0,'unknown','Greg','Reversed after checking another angle',1)==2
  r,_=build_briefing(db,'oak',root/'reports',stamp.replace(hour=10));assert r['reviewed_total']==1
  with store.connect() as c:assert c.execute('SELECT COUNT(*) FROM overlap_adjustment_history').fetchone()[0]==2

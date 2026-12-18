@@ -19,13 +19,13 @@ with TemporaryDirectory() as tmp:
  rows=class_summary_rows(r)
  assert rows[2]==['Standard SUV','1','20.0%','0.012','12.4%'],rows
  text=''.join(p.extract_text() for p in PdfReader(paths['pdf']).pages)
- assert 'Standard SUV' in text and 'Heavy 4x4' in text and 'Legacy combined' in text
+ assert 'EPU tonnes' in text and 'Conveyor Feed OEE' in text
  with paths['csv'].open(encoding='utf-8-sig',newline='') as f:csvrows=list(csv.DictReader(f))
  total=next(x for x in csvrows if x['record_type']=='PERIOD_TOTAL')
  assert total['standard_suv']=='1' and total['heavy_4x4']=='1' and float(total['epu'])==11.5
  classes=[x for x in csvrows if x['record_type']=='CLASS_SUMMARY']
  assert sum(float(x['estimated_kg']) for x in classes)==97
  msg=make_email(('test@example.org','unused','test@example.org'),r,paths)
- assert 'Standard SUV | 1 | 20.0% | 0.012 | 12.4%' in msg.get_body(preferencelist=('plain',)).get_content()
- assert 'Legacy combined' in msg.get_body(preferencelist=('html',)).get_content()
+ assert '0.097 EPU tonnes' in msg.get_body(preferencelist=('plain',)).get_content()
+ assert '0.097 EPU tonnes' in msg.get_body(preferencelist=('html',)).get_content()
 print('PASS three-class PDF/email/CSV totals, fractional EPU, original historical combined and truck values preserved; no SMTP')

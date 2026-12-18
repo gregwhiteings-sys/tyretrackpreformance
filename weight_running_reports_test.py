@@ -37,14 +37,14 @@ with tempfile.TemporaryDirectory() as tmp:
  r,paths=build_briefing(db,'oak',root/'reports',now,True)
  with paths['csv'].open(encoding='utf-8-sig',newline='') as f:
   rows=list(csv.DictReader(f));assert all(None not in row for row in rows),'CSV row/header mismatch'
- sr=next(x for x in rows if x['record_type']=='SHREDDER_PERIOD')
- assert float(sr['running_hours'])==10 and float(sr['estimated_tonnes'])==2.066
- assert abs(float(sr['estimated_tonnes_per_running_hour'])-.2066)<1e-10
+ assert not {'SHREDDER_SHIFT','SHREDDER_PERIOD','OEE_SHIFT','OEE_PERIOD'} & {x['record_type'] for x in rows}
+ assert any(x['record_type']=='FEED_OEE_SHIFT' for x in rows)
  text=' '.join(p.extract_text() for p in PdfReader(paths['pdf']).pages)
- assert 'Shredder running hours and averages' in text and '2/5 shifts matched' in text and 'Daily production weight' in text
+ assert 'Shredder' not in text and 'Conveyor Feed OEE' in text and 'This week: recorded production' in text
  msg=make_email(('sender@example.org','TEST','manager@example.org'),r,paths)
- assert '10.00 h' in msg.get_body(preferencelist=('plain',)).get_content()
- assert '10.00 h' in msg.get_body(preferencelist=('html',)).get_content()
+ for pref in ('plain','html'):
+  body=msg.get_body(preferencelist=(pref,)).get_content()
+  assert 'Shredder' not in body and 'Conveyor Feed OEE' in body
  assert hashlib.sha256(db.read_bytes()).hexdigest()==original
  assert hashlib.sha256(hours.db.read_bytes()).hexdigest()==meter_hash
  # No readings must not create a new hours database.
