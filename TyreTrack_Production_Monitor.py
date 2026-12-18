@@ -4852,9 +4852,21 @@ class Main(QMainWindow):
                 result['automatic_overlap_added']=sum(not r['reversed'] for r in corrections(DB,day))
             except Exception as exc:result={'error':str(exc)}
             try:
-                from machine_hours import latest
-                result['machine_hours']=latest(DATA/'machine_hours',DB,OAK_NAME)
-            except Exception as exc:result['machine_hours']={'status':'Shredder readings unavailable','error':str(exc)}
+                from machine_hours import latest,HoursStore,oee_for_day
+                hours_root=DATA/'machine_hours'
+                result['machine_hours']=latest(hours_root,DB,OAK_NAME)
+                now=brisbane_now();today=now.date()
+                store=HoursStore(hours_root);rows=store.rows()
+                if today.weekday()<5:
+                    oee_day=today.isoformat()
+                else:
+                    weekdays=[r['day'] for r in rows if r['checked'] and r['meter'] is not None
+                              and r['day']<=today.isoformat() and __import__('datetime').date.fromisoformat(r['day']).weekday()<5]
+                    oee_day=max(weekdays,default=None)
+                result['web_oee']=oee_for_day(rows,DB,OAK_NAME,oee_day,store.oee_settings(),now) if oee_day else None
+            except Exception as exc:
+                result['machine_hours']={'status':'Shredder readings unavailable','error':str(exc)}
+                result['web_oee']=None
             if not self.closing:self.review_dashboard_ready.emit(result)
         self._review_dashboard_thread=threading.Thread(target=read,name='review-dashboard-read',daemon=True)
         self._review_dashboard_thread.start()
@@ -4864,6 +4876,8 @@ class Main(QMainWindow):
         self._review_dashboard_busy=False
         self.review_cards.show_result(result)
         if 'machine_hours' in result:self.machine_hours_panel.show_result(result['machine_hours'])
+        self._web_oee_snapshot=result.get('web_oee')
+        if self._web_oee_snapshot is not None:self.publish_web_statistics()
 
     def open_replay_classification_reviews(self):
         output=getattr(self,'_replay_output',None)
@@ -6212,6 +6226,7 @@ class Main(QMainWindow):
         from web_dashboard import build_snapshot
         cache=dict(self._dashboard_cache or {})
         cache["public_health"]=getattr(self,"_public_health",None)
+        cache["shredder_oee"]=getattr(self,"_web_oee_snapshot",None)
         payload=build_snapshot(live,cache,brisbane_now(),connected,getattr(self,"production_target",0),testing)
         publisher.request(payload)
 

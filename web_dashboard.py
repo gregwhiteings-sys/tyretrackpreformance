@@ -1,7 +1,7 @@
 """Outbound-only, opt-in summaries and safe dashboard stills; no remote controls."""
 import json,os,threading,time,urllib.request
 from pathlib import Path
-from datetime import timezone,timedelta
+from datetime import date,timezone,timedelta
 import tyre_weight
 ORIGIN='https://tyretrack-production-live.astute-loom-2153.chatgpt.site'
 URL=ORIGIN+'/api/snapshot'
@@ -11,6 +11,35 @@ def validate_config(value):
     token=value.get('token','')
     if not isinstance(token,str) or not 32<=len(token)<=256 or any(c.isspace() for c in token):raise ValueError('Invalid connection file')
     return dict(schema=1,url=URL,token=token,enabled=bool(value.get('enabled',False)),snapshot_enabled=bool(value.get('snapshot_enabled',False)))
+
+def public_oee(record,now):
+    if not isinstance(record,dict):return None
+    day=record.get('day')
+    try:d=date.fromisoformat(day)
+    except (TypeError,ValueError):return None
+    if d.weekday()>=5 or d>now.date():return None
+    metrics=('oee','availability','performance','quality')
+    if all(isinstance(record.get(k),(int,float)) and record[k]>=0 for k in metrics):
+        result={'day':day,'state':'complete'}
+        result.update({k:float(record[k]) for k in metrics})
+        for source,target in (('running_hours','running_hours'),('planned_hours','planned_hours'),
+                              ('tyres','tyres'),('estimated_tonnes','estimated_tonnes'),
+                              ('out_of_shift_tyres','out_of_shift_tyres')):
+            value=record.get(source)
+            if isinstance(value,(int,float)) and value>=0:result[target]=float(value)
+        return result
+    status=str(record.get('status','')).lower()
+    if 'previous checked meter' in status:reason='opening_reading'
+    elif 'meter reading' in status:reason='meter_reading'
+    elif 'check meter readings' in status:reason='invalid_readings'
+    elif 'planned break' in status or 'fully covered by breaks' in status:reason='planned_breaks'
+    elif 'planned overtime' in status:reason='planned_overtime'
+    elif 'ideal tonnes/hour' in status:reason='ideal_throughput'
+    elif 'zero running hours' in status or 'divided by zero' in status:reason='zero_runtime'
+    elif 'no tyres recorded' in status:reason='no_recorded_tyres'
+    else:reason='unavailable'
+    return {'day':day,'state':'pending','reason':reason}
+
 
 def build_snapshot(live,cache,now,camera_connected=False,target=0,test_mode=False):
     if test_mode or not live or not cache:return None
@@ -66,12 +95,15 @@ def build_snapshot(live,cache,now,camera_connected=False,target=0,test_mode=Fals
                 start=item['start'].date().isoformat(),end=item['end'].date().isoformat(),
                 count=item['count'],current=item['current'],future=item.get('future',False),
                 **weight_fields(item)) for index,item in enumerate(cache.get('month_weeks',[]))]
-    return dict(schema=1,reporting_revision=2,health=health,activity=activity,captured_at=now.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'),
+    result=dict(schema=1,reporting_revision=2,health=health,activity=activity,captured_at=now.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'),
         today=live['daily'],this_hour=live['current_hour'],best_hour=best['count'] if best else 0,best_day=cache['best'][1],all_time=live['all_time'],
         passenger=v['counts']['passenger'],suv=v['counts']['4x4']+v['counts'].get('standard_suv',0)+v['counts'].get('heavy_4x4',0),truck=v['counts']['truck'],unclassified=0,estimated_kg=v['total_kg'],epu=v['total_epu'],
         flow=metrics['flow_per_minute'],average_hour=average_hour,
         production_status=metrics['no_count_status'],camera_connected=bool(camera_connected),projections=projections,
         hours=hours,days=days,weeks=weeks)
+    oee=public_oee(cache.get('shredder_oee'),now)
+    if oee is not None:result['shredder_oee']=oee
+    return result
 
 
 class Publisher:
