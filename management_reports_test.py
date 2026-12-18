@@ -47,12 +47,12 @@ with DatabaseTemporaryDirectory() as folder:
  assert len(r['alarms'])==1 and r['unreadable_incidents']==1 and len(r['recordings'])==1
  assert r['supervisors'][0]['status']=='AWAITING RESPONSE'
  assert len(PdfReader(paths['pdf']).pages)>=2
- assert 'Recorded tyres and estimated tonnage by class' in PdfReader(paths['pdf']).pages[0].extract_text()
- assert 'Production activity timeline' in ''.join(p.extract_text() for p in PdfReader(paths['pdf']).pages)
+ assert 'Tyres counted' in PdfReader(paths['pdf']).pages[0].extract_text()
+ assert 'Production activity timeline' not in ''.join(p.extract_text() for p in PdfReader(paths['pdf']).pages)
  text=''.join(p.extract_text() for p in PdfReader(paths['pdf']).pages)
- assert 'MONTHLY PROJECTIONS' in text and 'PROJECTED OCTOBER 2026' in text
+ assert 'Projections' in text and 'This month (closed)' in text
  assert r['monthly_forecast']['ready']
- required_pdf_text=['TYRECYCLE / OZCOM','No-count review','truck','25.0%','Recorded footage','Hourly EPU weight by class','52.9%']
+ required_pdf_text=['TYRECYCLE / OZCOM','What needs attention','Hourly production','This week: recorded production','Conveyor Feed OEE','Foreign object']
  missing_pdf_text=[x for x in required_pdf_text if x not in text]
  assert not missing_pdf_text,missing_pdf_text
  with paths['csv'].open(encoding='utf-8-sig',newline='') as f:rows=list(csv.DictReader(f))
@@ -60,33 +60,30 @@ with DatabaseTemporaryDirectory() as folder:
  projection_row=next(x for x in rows if x['record_type']=='MONTHLY_PROJECTION')
  assert int(projection_row['tyres'])==r['monthly_forecast']['projected_tyres']
  assert float(projection_row['estimated_kg'])==round(r['monthly_forecast']['projected_tonnes']*1000,2)
- assert sum(int(x['tyres']) for x in rows if x['record_type']=='ACTIVITY')==5
+ assert not {'SHREDDER_SHIFT','SHREDDER_PERIOD','OEE_SHIFT','OEE_PERIOD','ACTIVITY'} & {x['record_type'] for x in rows}
+ assert {'oee','running_hours'}.isdisjoint(json.loads(paths['json'].read_text()))
+ assert 'wheel_rim' not in next(x for x in rows if x['record_type']=='FOREIGN_ALERT')['details']
  assert sum(int(x['tyres']) for x in rows if x['record_type']=='HOURLY')==5
  assert sum(int(x['estimated_kg']) for x in rows if x['record_type']=='HOURLY')==85
  six=next(x for x in rows if x['record_type']=='HOURLY' and x['start_brisbane']=='06:00')
  assert float(six['estimated_tonnes_per_clock_hour'])==.085
  assert {'passenger_estimated_kg','suv_estimated_kg','4x4_estimated_kg','truck_estimated_kg','unclassified_estimated_kg'} <= set(six)
  assert [int(six[k]) for k in ('passenger_estimated_kg','suv_estimated_kg','4x4_estimated_kg','truck_estimated_kg','unclassified_estimated_kg')]==[24,0,16,45,0]
- assert 'Passenger kg' in text and 'Other kg' in text
+ assert 'Shredder' not in text and 'wheel_rim' not in text
  assert next(x for x in rows if x['record_type']=='WEEKDAY' and x['date']=='2026-10-30')['estimated_kg']=='85'
  assert sum(x['record_type']=='FOREIGN_ALERT' for x in rows)==1
  from PIL import Image
  snapshot=folder/'snapshot.png';Image.new('RGB',(16,9),'navy').save(snapshot)
  settings=('sender@example.org','TEST_ONLY','manager@example.org')
  email=make_email(settings,r,paths)
- assert all(x in email.get_body(preferencelist=('html',)).get_content() for x in ('PROJECTED TODAY','PROJECTED THIS WEEK','PROJECTED OCTOBER 2026'))
- assert 'Passenger | 3 | 60.0% | 0.024 | 28.2%' in email.get_body(preferencelist=('plain',)).get_content()
- assert 'Recorded tyres and estimated tonnage by class' in email.get_body(preferencelist=('html',)).get_content()
+ assert all(x in email.get_body(preferencelist=('html',)).get_content() for x in ('Today (closed)','This week (closed)','This month (closed)'))
+ assert 'Conveyor Feed OEE' in email.get_body(preferencelist=('plain',)).get_content()
  assert sum(int(x['tyres']) for x in rows if x['record_type']=='CLASS_SUMMARY')==r['total']
  assert sum(float(x['estimated_kg']) for x in rows if x['record_type']=='CLASS_SUMMARY')==85
- assert 'PROJECTED OCTOBER 2026' in email.get_body(preferencelist=('plain',)).get_content()
+ assert 'This month (closed)' in email.get_body(preferencelist=('plain',)).get_content()
  assert email.get_body(preferencelist=('html',)) is not None
- assert any(p.get('Content-ID')=='<weight_mix>' and p.get_payload(decode=True).startswith(b'\x89PNG') for p in email.walk())
- assert 'cid:weight_mix' in email.get_body(preferencelist=('html',)).get_content()
  assert sorted(p.get_content_type() for p in email.iter_attachments())==['application/pdf','text/csv']
  rich=make_email(settings,r,paths,snapshot)
- assert any(p.get('Content-ID')=='<dashboard_snapshot>' for p in rich.walk())
- assert 'cid:dashboard_snapshot' in rich.get_body(preferencelist=('html',)).get_content()
  smtp=Mock();smtp.__enter__=Mock(return_value=smtp);smtp.__exit__=Mock(return_value=False);factory=Mock(return_value=smtp)
  assert send_briefing(settings,r,paths,smtp_factory=factory)
  assert smtp.login.call_args.args==settings[:2] and smtp.send_message.call_count==1
@@ -95,7 +92,11 @@ with DatabaseTemporaryDirectory() as folder:
  partial=collect(db,'oak',now.replace(hour=10),False);assert not partial['complete'] and partial['delta_percent'] is None
  week,wp=build_briefing(db,'oak',folder/'weekly',now,True)
  assert week['monthly_forecast']==r['monthly_forecast']
- assert 'MONTHLY PROJECTIONS' in ''.join(p.extract_text() for p in PdfReader(wp['pdf']).pages)
+ assert 'This month (closed)' in ''.join(p.extract_text() for p in PdfReader(wp['pdf']).pages)
+ assert len(PdfReader(wp['pdf']).pages)==2
+ from management_reports import feed_summary
+ scores=[dict(oee=.50,elapsed_minutes=60,unknown_minutes=0,ideal=6,estimated_tonnes=3),dict(oee=.75,elapsed_minutes=120,unknown_minutes=0,ideal=6,estimated_tonnes=9),dict(oee=None)]
+ assert feed_summary(dict(weekly=True,feed_oee=scores))=='66.7% estimated (2 of 3 shifts measured)'
  assert week['total']==10 and sum(d['count'] for d in week['weekdays'])==10 and sum(s['count'] for s in week['slots'])==10
  assert week['oee']['expected_shifts']==5 and week['oee']['matched_shifts']==0
  assert all(p.exists() and p.stat().st_size for p in wp.values())

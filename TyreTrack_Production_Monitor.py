@@ -1921,7 +1921,7 @@ class CounterWorker(QThread):
         for d in self.foreign_boxes:
             x1,y1,x2,y2=map(int,d['box'])
             cv2.rectangle(frame,(x1,y1),(x2,y2),(0,0,255),2)
-            cv2.putText(frame,d.get("class_name") or "foreign_object",(x1,max(15,y1-5)),cv2.FONT_HERSHEY_SIMPLEX,.45,(0,0,255),1)
+            cv2.putText(frame,"Foreign object",(x1,max(15,y1-5)),cv2.FONT_HERSHEY_SIMPLEX,.45,(0,0,255),1)
 
     def run(self):
         source = None
@@ -4712,7 +4712,7 @@ class Main(QMainWindow):
     def update_alarm_banner(self):
         if self.alarm_state.get("active"):
             stamp=self.alarm_state.get("timestamp","")
-            self.alarm_banner.setText(f"FOREIGN OBJECT ALARM — {self.alarm_state.get('object','Object detected')} | {stamp} | clears when area is clear")
+            self.alarm_banner.setText(f"FOREIGN OBJECT ALARM | {stamp} | clears when area is clear")
             self.alarm_banner.setStyleSheet("background:#a51d2d;color:white;font-size:18px;font-weight:900;padding:10px;border:3px solid #ff6a6a;")
         elif self.foreign_fault:
             self.alarm_banner.setText("FOREIGN DETECTOR FAULT — " + self.foreign_fault)
@@ -4813,7 +4813,7 @@ class Main(QMainWindow):
             evidence=event['frame'].copy()
             x1,y1,x2,y2=map(int,event['box'])
             cv2.rectangle(evidence,(x1,y1),(x2,y2),(0,0,255),2)
-            cv2.putText(evidence,record['object'],(x1,max(15,y1-5)),cv2.FONT_HERSHEY_SIMPLEX,.5,(0,0,255),1)
+            cv2.putText(evidence,'Foreign object',(x1,max(15,y1-5)),cv2.FONT_HERSHEY_SIMPLEX,.5,(0,0,255),1)
             saved=cv2.imwrite(str(snapshot),evidence)
             record['snapshot']=str(snapshot) if saved else "Snapshot write failed"
             write_json(folder/(incident+'.json'),record)
@@ -4833,7 +4833,7 @@ class Main(QMainWindow):
                 clean_inference_image=True,legacy_incident=incident)
             self.get_review_store().submit('foreign',clean_record,event['frame'].copy(),key='foreign:'+incident)
         except Exception as exc:self.on_review_status('Foreign review evidence failed: '+str(exc))
-        subject=f"TYRETRACK FOREIGN OBJECT — {record['object']} — {event.get('timestamp','')}"
+        subject=f"TYRETRACK FOREIGN OBJECT — {event.get('timestamp','')}"
         body=(f"Repeated foreign-object prediction detected on the TyreTrack conveyor; awaiting human review.\\n\\n"
               f"Object: {record['object']}\\n"
               f"Confidence: {float(event.get('confidence',0)):.1%}\\n"
