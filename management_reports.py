@@ -357,7 +357,7 @@ def write_pdf(r,path,logo=None):
     story += [table([['Tyres counted','EPU tonnes','Conveyor Feed OEE'],
                      [f"{r['total']:,}",f"{r['weight']['total_kg']/1000:,.3f}",feed_summary(r)]],
                     [width*.21,width*.23,width*.56]),p(EPU_NOTE)]
-    feed=[['Shift','Feed OEE','Feed time','No feed','Unobserved','Target t/h']]
+    feed=[['Shift','Feed OEE','Feed time','No feed','No data','Target t/h']]
     for x in r.get('feed_oee',[]):
         value=x.get('oee')
         feed.append([date_label(x['day']),f'{value:.1%}'+(' so far' if x.get('live') else '') if value is not None else x['status'],
@@ -369,6 +369,8 @@ def write_pdf(r,path,logo=None):
     for x in r['weekdays']:
         week.append([date_label(x['date']),'Upcoming' if x['future'] else f"{x['count']:,}",
                      '-' if x['future'] else f"{totals(x['types'])['total_kg']/1000:,.3f}"])
+    week.append(['Week total so far',f"{sum(x['count'] for x in r['weekdays'] if not x['future']):,}",
+                 f"{sum(totals(x['types'])['total_kg'] for x in r['weekdays'] if not x['future'])/1000:,.3f}"])
     story += [heading('This week: recorded production'),table(week,[width*.40,width*.30,width*.30]),
               heading('Projections'), table(projection_rows(r),[width*.40,width*.30,width*.30]),
               p('Projected figures use the recorded pace and remaining scheduled time, not confirmed output. Closed periods show totals.')]
