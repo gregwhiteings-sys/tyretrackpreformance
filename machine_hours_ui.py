@@ -70,13 +70,14 @@ class ShiftCloseCard(QFrame):
             settings.clicked.connect(open_settings);header.addWidget(settings)
         outer.addLayout(header)
         metrics=QHBoxLayout();metrics.setSpacing(4);self.values={}
-        for key,label in [('oee','OEE'),('availability','Availability'),('performance','Performance'),('quality','Quality*')]:
+        for key,label in [('oee','OEE'),('availability','Feed time %'),('performance','Performance'),('quality','Quality*')]:
             box=QVBoxLayout();box.setSpacing(0)
             name=QLabel(label);name.setStyleSheet('color:#c9e5ef;font:700 11px "Segoe UI";')
             value=QLabel('—');value.setObjectName('shiftMetric_'+key)
             value.setStyleSheet('color:#57e5ca;font:800 19px "Segoe UI";')
             self.values[key]=value;box.addWidget(name);box.addWidget(value);metrics.addLayout(box,1)
         outer.addLayout(metrics)
+        self.values['availability'].setToolTip('Estimated share of monitored shift time after subtracting no-count gaps of 10 minutes or more. This is not belt availability.')
         self.values['quality'].setToolTip('Quality assumed 100% until rejects are recorded.')
         self.oee_status=QLabel('Loading shift results…');self.meter_status=QLabel('')
         self.oee_status.setToolTip('Tyre counts converted by class: passenger 8 kg (1 EPU), SUV 12 kg (1.5 EPU), 4×4 16 kg (2 EPU). Full-size trucks use their separate configured class factor. Not a scale reading.')
@@ -85,7 +86,7 @@ class ShiftCloseCard(QFrame):
         self.setAccessibleName('Conveyor feed OEE and optional shredder meter')
 
     def show_result(self,data):
-        from production_support import feed_oee_text
+        from production_support import feed_oee_text,feed_start_text
         item=data.get('feed_oee') or {'status':'Waiting for feed observations'}
         day=item.get('day')
         self.heading.setText('CONVEYOR FEED OEE · '+day if day else 'CONVEYOR FEED OEE')
@@ -93,7 +94,8 @@ class ShiftCloseCard(QFrame):
         for key,value in self.values.items():
             number=item.get(key) if complete else None
             value.setText('—' if number is None else f'{number:.1%}')
-        self.oee_status.setText(feed_oee_text(item))
+        lines=[feed_oee_text(item),feed_start_text(item)]
+        self.oee_status.setText('\n'.join(line for line in lines if line))
         entry=data.get('shift_entry') or {};state=entry.get('state');meter=entry.get('meter')
         label={'saved':f'Saved: {meter:,.1f} total h' if meter is not None else 'Saved',
                'pending':'Awaiting number confirmation','missing':'Not entered'}.get(state,'Meter status unavailable')

@@ -156,6 +156,10 @@ def conveyor_feed_oee(events, observations, start, end, ideal=6.0):
         elapsed_minutes=elapsed/60, unknown_minutes=elapsed/60, no_feed_minutes=0.,
         feed_minutes=0., tyres=0, estimated_tonnes=0., availability=None,
         performance=None, quality=1., oee=None, ideal=ideal, status='Waiting for the shift to start')
+    ordered = sorted((t,kind) for t,kind in events if start <= t < end)
+    first = ordered[0][0] if ordered else None
+    result.update(first_tyre_at=first.isoformat() if first is not None else None,
+                  opening_no_feed_minutes=None)
     if elapsed < 60:
         return result
     minute = timedelta(minutes=1)
@@ -185,7 +189,12 @@ def conveyor_feed_oee(events, observations, start, end, ideal=6.0):
     observed = sum((b-a).total_seconds() for a,b in windows)
     idle = 0.
     weights = Counter()
-    events = iter(sorted((t,kind) for t,kind in events if start <= t < end))
+    if first is not None:
+        # Only describe the full opening interval as no feed when monitored
+        # continuously from planned start through the first count.
+        if first == start or (windows and windows[0][0] == start and first < windows[0][1]):
+            result['opening_no_feed_minutes'] = (first-start).total_seconds()/60
+    events = iter(ordered)
     event = next(events, None)
     for a,b in windows:
         previous = a
@@ -246,3 +255,23 @@ def feed_oee_text(item):
     return (f"{'Live' if item.get('live') else 'Shift'} estimate · Feed {item['feed_minutes']/60:.2f} h · "
             f"No feed {item['no_feed_minutes']:.0f} min · Unknown {item['unknown_minutes']:.0f} min · "
             f"Target {item['ideal']:g} t/h · *Quality assumed 100%")
+
+
+def feed_start_text(item):
+    """Operator wording; a camera gap is not a confirmed late start."""
+    start=item.get('start')
+    if not start or not item.get('elapsed_minutes'):
+        return ''
+    first=item.get('first_tyre_at')
+    planned=datetime.fromisoformat(start).strftime('%H:%M')
+    line=f'Planned start {planned} · First tyre counted '
+    if not first:
+        if not item.get('unknown_minutes'):
+            return line+'— none yet'
+        return line+'— not verified'
+    line+=datetime.fromisoformat(first).strftime('%H:%M')
+    wait=item.get('opening_no_feed_minutes')
+    if wait is None:
+        return line+' · Opening feed unknown'
+    duration=f'{wait:.0f} min' if wait >= 1 or wait == 0 else '<1 min'
+    return line+f' · No feed before first tyre: {duration}'
