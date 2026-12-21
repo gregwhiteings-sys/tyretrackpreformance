@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as folder:
  assert 'error' in service.snapshot()
 print('PASS WAL backup/restore and ZIP integrity, private config scope, idempotent daily backup, health minute coalescing, timeline distinctions, test isolation, no overlap and Qt heartbeat during blocked backup')
 
-from production_support import conveyor_feed_oee, feed_oee_for_shift
+from production_support import conveyor_feed_oee, feed_oee_for_shift, feed_start_text
 from math import isclose
 start=now.replace(hour=5)
 at=lambda m:start+timedelta(minutes=m)
@@ -73,6 +73,8 @@ observed=[dict(at=at(m).isoformat(),camera='online',ai_age=.4) for m in range(12
 events=[(at(m),'passenger') for m in range(30,120) for _ in range(10)]
 result=conveyor_feed_oee(events,observed,start,at(120))
 assert result['feed_minutes']==90 and result['no_feed_minutes']==30 and result['unknown_minutes']==0
+assert result['first_tyre_at']==at(30).isoformat() and result['opening_no_feed_minutes']==30
+assert 'Planned start 05:00' in feed_start_text(result) and 'First tyre counted 05:30' in feed_start_text(result) and 'before first tyre: 30 min' in feed_start_text(result)
 assert isclose(result['estimated_tonnes'],7.2) and isclose(result['availability'],.75)
 assert isclose(result['performance'],.8) and isclose(result['oee'],.6)
 assert conveyor_feed_oee(events,observed,start,at(60))['feed_minutes']==30
@@ -80,6 +82,10 @@ assert conveyor_feed_oee(events,observed,start,at(60))['feed_minutes']==30
 stale=[{**o,'camera':'stale'} if i<10 else o for i,o in enumerate(observed)]
 result=conveyor_feed_oee(events,stale,start,at(120))
 assert result['no_feed_minutes']==20 and result['unknown_minutes']==10
+assert result['opening_no_feed_minutes'] is None and 'Opening feed unknown' in feed_start_text(result)
+assert 'none yet' in feed_start_text(conveyor_feed_oee([],observed,start,at(120)))
+assert 'not verified' in feed_start_text(conveyor_feed_oee([],[],start,at(120)))
+assert conveyor_feed_oee([(start,'passenger'),*events],observed,start,at(120))['opening_no_feed_minutes']==0
 assert isclose(result['oee'],7.2/11)
 assert conveyor_feed_oee(events,observed[13:],start,at(120))['oee'] is None
 assert conveyor_feed_oee(events,[],start,at(120))['oee'] is None
